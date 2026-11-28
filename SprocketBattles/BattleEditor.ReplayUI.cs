@@ -7,7 +7,6 @@ namespace SprocketBattles;
 public sealed partial class BattleEditor
 {
     List<(string Path, ReplaySummary Info)>? replayList;
-    int replayTop;
     BattleFile? replayReturn, replayToOpen;
     Tab replayReturnTab;
     bool CanReturnFromReplay => replayReturn != null && string.Equals(replayReturn.Map, map, StringComparison.OrdinalIgnoreCase);
@@ -25,33 +24,26 @@ public sealed partial class BattleEditor
         Directory.CreateDirectory(ReplayFolder);
         replayList = Directory.EnumerateFiles(ReplayFolder, "*.replay.json")
             .OrderByDescending(File.GetLastWriteTimeUtc).Select(path => (path, ReplaySummary.Read(path))).ToList();
-        replayTop = 0;
+        Ui.ScrollTop("replays");
     }
 
     void ReplayListPanel()
     {
         var list = replayList!;
-        int rows = Math.Clamp((int)((Ui.H - 220) / Row) - 4, 3, 16);
-        var box = Panel(new Rect((Ui.W - 680) / 2f, 90, 680, (rows + 4) * Row + 2 * Pad));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        Ui.Label(Line(0, w - 90), $"Recorded replays ({list.Count}) — choose Edit to change cameras and cuts");
-        Button(Line(w - 85, 85), "Close", () => replayList = null);
-        y += Row;
-        if (list.Count == 0) Ui.Label(Line(0, w), "No recordings yet. Use Record battle in Cinematic setup.");
-        for (int i = replayTop; i < Math.Min(list.Count, replayTop + rows); i++, y += Row)
+        Ui.Shade();
+        float height = Math.Min(Ui.H - 160, 560);
+        var box = Ui.Panel(new Rect((Ui.W - 680) / 2f, (Ui.H - height) / 2f, 680, height));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(28);
+        Ui.Close(head.TakeRight(28, 0), () => replayList = null, "Close (Esc)");
+        Ui.Label(head, $"Recorded replays · {list.Count}", Ui.Heading, bold: true);
+        Ui.Label(r.TakeBottom(20), "A recording never changes: your cameras and cuts are saved apart from it.", Ui.Small, Ui.Dim);
+        if (list.Count == 0) { Ui.Label(r.TakeTop(40), "No recordings yet. Record battle (Cinematic tab) plays the battle and records it.", Ui.Body, Ui.Dim, wrap: true); return; }
+        Ui.List(r, "replays", list.Count, 34, (i, row) =>
         {
             var (path, info) = list[i];
-            Ui.Label(Line(0, w - 90), $"{Short(info.Name, 34)} · {Short(info.Map, 18)} · {info.Duration:0.0} s");
-            Button(Line(w - 85, 85), "Edit", () => OpenReplay(path));
-        }
-        Ui.Scroll(box, by => replayTop = Math.Clamp(replayTop - by, 0, Math.Max(0, list.Count - rows)));
-        y = box.y + box.height - Pad - 2 * Row;
-        Button(Line(0, 85), "Previous", () => replayTop = Math.Max(0, replayTop - rows));
-        Button(Line(90, 85), "Next", () => replayTop = Math.Min(Math.Max(0, list.Count - rows), replayTop + rows));
-        Ui.Label(Line(185, w - 185), list.Count == 0 ? "" : $"{replayTop + 1}–{Math.Min(list.Count, replayTop + rows)} of {list.Count}. Wheel scrolls.");
-        y += Row;
-        Ui.Label(Line(0, w), "Recordings stay unchanged. Save writes a separate editable cinematic battle.");
+            Ui.Item(row, info.Name, $"{info.Map} · {info.Duration:0.0} s", false, () => OpenReplay(path), "Open it to film it with your cameras");
+        });
     }
 
     void OpenReplay(string path)
@@ -261,13 +253,13 @@ public sealed partial class BattleEditor
 
     void ReplayInfoPanel()
     {
-        var box = Panel(new Rect(Ui.W - 416, CameraDetailsY, 400, 4 * Row + 2 * Pad));
-        float x = box.x + Pad, y = box.y + Pad;
-        Ui.Label(new Rect(x, y, 384, Row), $"Replay: {C.Replay!.Actors.Count} tanks, {C.Replay.Duration:0.0} s{(C.Replay.Simplified ? " (simplified geometry)" : "")}"); y += Row;
-        Ui.Label(new Rect(x, y, 384, Row * 2), "Tank movement and part poses are recorded.\nEdit camera keys, follow targets and cuts."); y += 2 * Row;
-        Ui.Label(new Rect(x, y, 384, Row), C.Replay.VisualVersion < 3
-            ? "Older replay: record again for complete painted tanks."
-            : C.Replay.AudioIncomplete ? "Some sounds could not be captured. See the replay log."
-            : $"Tracks, paint and {C.Replay.Sounds.Count} recorded sounds."); y += Row;
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, CameraDetailsY, Inspector, 112));
+        var r = box.Inset(Ui.Pad);
+        Ui.Label(r.TakeTop(24), $"Recording: {C.Replay!.Actors.Count} tanks, {C.Replay.Duration:0.0} s", Ui.Body, bold: true);
+        Ui.Label(r.TakeTop(40), "The tanks move as recorded. You edit the cameras, what they follow, and the cuts.", Ui.Small, Ui.Dim, wrap: true);
+        Ui.Label(r.TakeTop(20), C.Replay.VisualVersion < 3 ? "Older recording: record again for painted tanks."
+            : C.Replay.Simplified ? "Some tank parts were left out to keep the file small."
+            : C.Replay.AudioIncomplete ? "Some sounds couldn't be recorded (see the trace log)."
+            : $"{C.Replay.Sounds.Count} recorded sounds.", Ui.Small, C.Replay.Simplified ? Ui.Amber : Ui.Dim);
     }
 }

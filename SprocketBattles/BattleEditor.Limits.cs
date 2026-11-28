@@ -7,20 +7,12 @@ public sealed partial class BattleEditor
 {
     bool playerLimitsOpen;
 
-    /// The Mission tab's left column: a button opening the player tank limits, or, open, the limits themselves (the tools
-    /// and zones come back when it's closed; the rules stay). True while open.
+    /// The player tank limits, in the Mission tab's left column while open (the Mission panel's button opens them; the
+    /// tools and zones come back when closed; the rules stay). True while open.
     bool MissionLimitsPanel()
     {
-        if (!playerLimitsOpen)
-        {
-            var closed = Ui.Panel(new Rect(12, Bar + 12, Side + 140, Ui.Row + 2 * Ui.Pad));
-            var line = closed.Inset(Ui.Pad);
-            Ui.Label(line, file.PickCapacity > 0 ? $"Players choose {file.PickCapacity} tanks" : "The battle's own tanks", Ui.Body, Ui.Dim);
-            Ui.Button(line.TakeRight(170), "Player tank limits", () => playerLimitsOpen = true,
-                tip: "How many tanks the player may choose at Play, their budget and eras");
-            return false;
-        }
-        var box = Ui.Panel(new Rect(12, Bar + 12, Side + 140, Ui.H - Bar - 12 - 42));
+        if (!playerLimitsOpen) return false;
+        var box = Ui.Panel(new Rect(12, Bar + 12, Side + 40, Ui.H - Bar - 12 - 42));
         var r = box.Inset(Ui.Pad);
         var head = r.TakeTop(26);
         Ui.Close(head.TakeRight(26, 0), () => playerLimitsOpen = false, "Back to the mission tools");

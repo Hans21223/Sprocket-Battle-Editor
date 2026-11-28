@@ -32,6 +32,13 @@ internal static partial class Battle
     static DeathmatchGameMode? mode;
     static float lookedAt = -10;
 
+    /// The running scene's root (a battle's GameController), through the game's own scene manager: a search by type
+    /// found none in a custom-map battle on 0.2.57 (2026-11-28), so Edit design couldn't leave the battle.
+    internal static Sprocket.GameControl.GameController? Controller() =>
+        Sprocket.SceneManagement.ISceneManager.Instance?.TryCast<Sprocket.SceneManagement.MainSceneManager>()?.ActiveScene?.LoadedSceneRoot
+            ?.TryCast<Sprocket.GameControl.GameController>()
+        ?? UnityEngine.Object.FindObjectOfType<Sprocket.GameControl.GameController>();
+
     /// The running battle's map, as the game names it ("Defence", ...).
     internal static string Map(DeathmatchGameMode mode)
     {

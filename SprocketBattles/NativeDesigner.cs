@@ -195,7 +195,7 @@ internal static class NativeDesigner
                 var core = UnityEngine.Object.FindObjectOfType<VehicleDesignerCore>();
                 if (v.SceneLoading?.IsCompleted != false && core != null && core.HasEditor && core.editorState == VehicleDesignerCore.EditorState.Running)
                 {
-                    var game = UnityEngine.Object.FindObjectOfType<GameController>();
+                    var game = Battle.Controller();
                     Trace.Write($"designer: scene='{v.Scene}', actualScene='{game?.gameObject.scene.name}' ready; coreState={core.editorState}");
                     v.SceneLoading = null;
                     v.Core = core;
@@ -579,7 +579,7 @@ internal static class NativeDesigner
         }
         var scenes = ISceneManager.Instance ?? throw new InvalidOperationException("The game's scene manager wasn't found");
         if (!scenes.TryGetFirstScene(SceneFlags.MainMenu, out var mainMenu)) throw new InvalidOperationException("The game's main menu scene wasn't found");
-        if (UnityEngine.Object.FindObjectOfType<GameController>() is not { } game) throw new InvalidOperationException("The game's scene controller wasn't found");
+        if (Battle.Controller() is not { } game) throw new InvalidOperationException("The game's scene controller wasn't found");
         v.Stage = Stage.Returning; v.Since = Time.unscaledTime; v.Status = "Returning to battle setup...";
         Unbind(v);
         game.RequestSceneChange(mainMenu);

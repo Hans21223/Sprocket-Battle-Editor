@@ -25,8 +25,7 @@ public sealed partial class BattleEditor : MonoBehaviour
                 ?? throw new InvalidOperationException("The game's scene manager isn't ready.");
             if (!scenes.TryGetFirstScene(Sprocket.SceneManagement.SceneFlags.MainMenu, out var menu))
                 throw new InvalidOperationException("The game's main menu scene wasn't found.");
-            var game = UnityEngine.Object.FindObjectOfType<Sprocket.GameControl.GameController>()
-                ?? throw new InvalidOperationException("The game's scene controller isn't ready.");
+            var game = Battle.Controller() ?? throw new InvalidOperationException("The game's scene controller isn't ready.");
             instance?.PrepareSceneExit();
             game.RequestSceneChange(menu);
             return true;
@@ -1093,7 +1092,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         Ui.Label(r.TakeLeft(210), $"{Short(map, 22)} · {file.Units.Count} tanks", Ui.Small, Ui.Dim);
         if (replay) Ui.Label(r.TakeLeft(180), "Replay editor", Ui.Heading, Ui.Amber, bold: true);
         else Ui.Tabs(r.TakeLeft(360).Inset(0, -8), new[] { "Tanks", "Mission", "Cinematic" }, (int)tab, i => SwitchTab((Tab)i));
-        Ui.Button(r.TakeRight(84), "Leave", () => Leave(), Ui.Look.Quiet, tip: $"Back to the battle as it was. {Plugin.EditorKey} opens the editor again.");
+        Ui.Label(r.TakeRight(150), $"{Plugin.EditorKey}: back to the battle", Ui.Small, Ui.Dim, Ui.Right);
         Ui.Button(r.TakeRight(110), replay ? "Preview" : "Play", Play, Ui.Look.Primary,
             tip: replay ? "Save, then watch the replay through your cameras (Enter)" : "Save, then play this battle (Enter)");
         Ui.Button(r.TakeRight(84), "Save", Save, tip: "Save this battle (Ctrl+S)");
@@ -1173,7 +1172,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         Ui.Segments(r.TakeTop(Ui.Row), ffa ? new[] { "Blue group", "Red group" } : new[] { "Blue team", "Red team" }, team, t => team = t,
             new[] { Ui.Blue, Ui.Red }, ffa ? "Free for all: everyone fights everyone; the groups only share spawn areas (keys 1 and 2)"
                 : "The team the next tank you place joins (keys 1 and 2)");
-        var battle = r.TakeBottom(26 + 3 * Ui.Row + 3 * Ui.Gap, Ui.Gap + 4);
+        var battle = r.TakeBottom(26 + 4 * Ui.Row + 4 * Ui.Gap, Ui.Gap + 4);
         if (allDesigns.Count == 0)
             Ui.Label(r.TakeTop(70), "No designs yet. Save a tank in the game's vehicle designer (My Games\\Sprocket\\Factions), then open the editor again.",
                 Ui.Body, Ui.Dim, wrap: true);
@@ -1209,6 +1208,12 @@ public sealed partial class BattleEditor : MonoBehaviour
         int now = Math.Max(0, times.ToList().FindIndex(t => string.Equals(t, file.TimeOfDay, StringComparison.OrdinalIgnoreCase)));
         Ui.Dropdown(time, "time of day", times[now], times, now, i => { file.TimeOfDay = times[i]; Say($"Time of day: {times[i]}. Save keeps it."); },
             "Map default keeps the map's own light");
+        var fog = battle.TakeTop(Ui.Row);
+        Ui.Label(fog.TakeLeft(96), "Fog", Ui.Body, Ui.Dim);
+        var fogs = BattleFog.Names;
+        int fogNow = Math.Max(0, fogs.ToList().IndexOf(file.Fog));
+        Ui.Dropdown(fog, "fog", fogs[fogNow], fogs, fogNow, i => { file.Fog = fogs[i]; Say($"Fog: {fogs[i]}. It shows in the battle; the editor keeps the view clear."); },
+            "How far you can see in the battle. None is a clear view.");
         Ui.Button(battle.TakeTop(Ui.Row), "Clear all tanks", ClearAll, Ui.Look.Danger, enabled: file.Units.Count > 0,
             tip: "Remove every tank. Open brings back the last saved battle.");
     }
@@ -1247,7 +1252,7 @@ public sealed partial class BattleEditor : MonoBehaviour
             t => { chosen.Team = t; Rebuild(); }, new[] { Ui.Blue, Ui.Red });
         var facing = r.TakeTop(Ui.Row);
         Ui.Label(facing.TakeLeft(78), "Facing", Ui.Body, Ui.Dim);
-        Ui.Button(facing.TakeLeft(52), "−15°", () => Turn(-15), tip: "Q (Shift+Q turns 1°)");
+        Ui.Button(facing.TakeLeft(52), "-15°", () => Turn(-15), tip: "Q (Shift+Q turns 1°)");
         Ui.Button(facing.TakeRight(52), "+15°", () => Turn(15), tip: "E (Shift+E turns 1°)");
         Ui.NumberBox(facing, "facing", chosen.Yaw, v => { chosen.Yaw = (v % 360 + 360) % 360; Place(chosen); }, 0, 360, "0",
             "Compass heading, 0 to 359: drag the arrow tip on the map to turn it too", "°");

@@ -439,12 +439,12 @@ internal static class Ui
         Tip(a, tip);
     }
 
-    /// A value with − and + on its ends (a count, a time).
+    /// A value with - and + on its ends (a count, a time).
     internal static void Stepper(Rect a, string text, Action? minus, Action? plus, string? tip = null)
     {
         Fill(a, Field, blocks: true);
         var r = a;
-        Button(r.TakeLeft(Row - 4, 0).Inset(2), "−", minus, Look.Quiet);
+        Button(r.TakeLeft(Row - 4, 0).Inset(2), "-", minus, Look.Quiet);
         Button(r.TakeRight(Row - 4, 0).Inset(2), "+", plus, Look.Quiet);
         Label(r, text, Body, Ink, Center);
         Tip(a, tip);

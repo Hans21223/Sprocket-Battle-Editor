@@ -40,7 +40,7 @@ public sealed partial class BattleEditor
         if (!active) { if (cameraPov != null) cameraPov.enabled = false; return; }
         if (Cinema.CameraAt(Cam!, scrub, id => EditingAnchor(id, scrub)) is not { } pose) return;
         // Rendered at the panel's size in screen pixels, so the stretched picture stays sharp.
-        int previewWidth = Math.Max(1, (int)MathF.Round(384f * Ui.Scale));
+        int previewWidth = Math.Max(1, (int)MathF.Round(PovWidth * Ui.Scale));
         int previewHeight = Math.Max(1, (int)MathF.Round(previewWidth * Ui.H / Math.Max(1, Ui.W)));
         if (cameraPovTexture != null && cameraPovTexture.height != previewHeight) ClearCameraTools();
         if (cameraPov == null)
@@ -73,16 +73,19 @@ public sealed partial class BattleEditor
     bool HasCameraPov => cameraPovEnabled && Cam is { Keys.Count: > 0 } && (selected == null || C.Replay != null);
     float CameraFovValue => Cam is { } track && camKey >= 0 && camKey < track.Keys.Count ? track.Keys[camKey].Fov
         : Cam is { } camera ? Cinema.CameraAt(camera, scrub, id => EditingAnchor(id, scrub))?.Fov ?? view?.fieldOfView ?? 60 : 60;
-    float CameraPovHeight => HasCameraPov ? Row + 384f * Ui.H / Math.Max(1, Ui.W) + 2 * Pad : 0;
-    float CameraDetailsY => 56 + (HasCameraPov ? CameraPovHeight + 8 : 0);
+    const float PovWidth = Inspector - 2 * Ui.Pad;
+    float CameraPovHeight => HasCameraPov ? 28 + Ui.Gap + PovWidth * Ui.H / Math.Max(1, Ui.W) + 2 * Ui.Pad : 0;
+    float CameraDetailsY => Bar + 12 + (HasCameraPov ? CameraPovHeight + 8 : 0);
 
     void CameraPovPanel()
     {
         if (!HasCameraPov) return;
-        var box = Panel(new Rect(Ui.W - 416, 56, 400, CameraPovHeight));
-        Ui.Label(new Rect(box.x + Pad, box.y + Pad, 282, Row), $"Camera view: {Short(Cam!.Name, 27)} · {scrub:0.0} s");
-        Button(new Rect(box.xMax - 96, box.y + Pad, 88, Row - 3), "View here", () => ViewAt(scrub));
-        Ui.Picture(new Rect(box.x + Pad, box.y + Pad + Row, 384, box.height - Row - 2 * Pad), cameraPovTexture);
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, Bar + 12, Inspector, CameraPovHeight));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(28);
+        Ui.Button(head.TakeRight(96), "View here", () => ViewAt(scrub), tip: "Put the editor's view in this camera");
+        Ui.Label(head, $"{Cam!.Name} · {scrub:0.0} s", Ui.Body, bold: true);
+        Ui.Picture(r, cameraPovTexture);
     }
 
     (int Camera, int Key)? PickCamera(Ray ray)

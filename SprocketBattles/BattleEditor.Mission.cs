@@ -16,7 +16,6 @@ public sealed partial class BattleEditor
 
     /// The AT guns to place: the game's own (its scenarios' AT guns) and your designs named like one.
     List<(string Path, string Name)> ATGuns() => allDesigns.Where(d => Files.IsATGun(d.Path)).ToList();
-    int rulesTop;
     float nextMarks;
     bool marksDirty;
     readonly List<GameObject> marks = new();
@@ -208,90 +207,86 @@ public sealed partial class BattleEditor
 
     // ---------- the panels ----------
 
+    /// The left panel: the tools, the picked thing, the zones, and the way to the player tank limits.
     void MissionPanels()
     {
         var m = M;
-        float top = 56 + Row + 2 * Pad + 8;
-        var box = Panel(new Rect(16, top, 480, Math.Min(17 * Row + 2 * Pad, Ui.H - top - 16)));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        Ui.Label(Line(0, w), $"Mission: {m.Rules.Count} rules, {m.Zones.Count} zones, {m.Mines.Count} mines, {m.Obstacles.Count} obstacles");
-        y += Row;
-        Ui.Label(Line(0, w), "Click a tool, then the ground. Without a tool: pick and drag.");
-        y += Row;
-        float t = (w - 5 * 4) / 6;
-        void ToolButton(int i, MissionTool which, string text) =>
-            Toggle(Line(i * (t + 4), t), missionTool == which, " " + text, () => missionTool = missionTool == which ? MissionTool.None : which);
-        ToolButton(0, MissionTool.Zone, "Zone");
-        ToolButton(1, MissionTool.Mine, "Mine");
-        ToolButton(2, MissionTool.Hedgehog, "Hedgehog");
-        ToolButton(3, MissionTool.Block, "Block");
-        ToolButton(4, MissionTool.ATGun, "AT gun");
-        ToolButton(5, MissionTool.Erase, "Erase");
-        y += Row + 4;
+        var box = Ui.Panel(new Rect(12, Bar + 12, Side + 40, Ui.H - Bar - 12 - 42));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Label(head, "Mission", Ui.Heading, bold: true);
+        Ui.Label(head, $"{m.Rules.Count} rules · {m.Zones.Count} zones · {m.Mines.Count} mines", Ui.Small, Ui.Dim, Ui.Right);
+        var limits = r.TakeBottom(Ui.Row, Ui.Gap + 4);
+        Ui.Button(limits, file.PickCapacity > 0 ? $"Player tank limits · {file.PickCapacity} chosen" : "Player tank limits", () => playerLimitsOpen = true,
+            tip: "How many tanks the player chooses at Play, their budget and eras");
+        Ui.Fill(new Rect(limits.x, limits.y - 6, limits.width, 1), Ui.Edge, square: true);
 
-        // The picked thing (or, with the AT gun tool, which AT gun and team it places).
+        // The tools: pick one, then click the ground.
+        void Tool(Rect cell, MissionTool which, string text, string tip) =>
+            Ui.Button(cell, text, () => missionTool = missionTool == which ? MissionTool.None : which, on: missionTool == which, tip: tip);
+        var tools1 = r.TakeTop(Ui.Row).Columns(3, 4);
+        Tool(tools1[0], MissionTool.Zone, "Zone", "A named circle rules can talk about: click its middle, drag its size");
+        Tool(tools1[1], MissionTool.Mine, "Mine", "An anti-tank mine, set off by a vehicle on it");
+        Tool(tools1[2], MissionTool.Hedgehog, "Hedgehog", "A Czech hedgehog: breaks like the game's");
+        var tools2 = r.TakeTop(Ui.Row).Columns(3, 4);
+        Tool(tools2[0], MissionTool.Block, "Block", "A concrete block that doesn't break");
+        Tool(tools2[1], MissionTool.ATGun, "AT gun", "An anti-tank gun: a unit like the tanks");
+        Tool(tools2[2], MissionTool.Erase, "Erase", "Click a zone, mine or obstacle to remove it");
+        r.TakeTop(2);
+
+        // The picked thing (or, with the AT gun tool, which gun and team it places).
         var guns = missionTool == MissionTool.ATGun ? ATGuns() : new();
         switch (missionTool == MissionTool.ATGun ? "gun" : missionPick)
         {
             case "gun":
-                Ui.Label(Line(0, w), "AT gun: click the ground to place one (a unit like the tanks).");
-                y += Row;
-                if (guns.Count == 0) { Ui.Label(Line(0, w), "No AT guns found."); y += 3 * Row; break; }
-                Button(Line(0, w - 124), Short(guns[atGun % guns.Count].Name, 40) + "  (click: next)", () => atGun = (atGun + 1) % guns.Count);
-                Button(Line(w - 120, 120), atTeam == 0 ? "Team 1 (blue)" : "Team 2 (red)", () => atTeam = 1 - atTeam);
-                y += Row;
-                Ui.Label(Line(0, w), "The game's own AT guns are marked (base game); yours count if named ... AT.");
-                y += 2 * Row;
+                Ui.Label(r.TakeTop(24), "AT gun: click the ground to place one", Ui.Body, bold: true);
+                if (guns.Count == 0) { Ui.Label(r.TakeTop(40), "No AT guns found. The game's own are in its Blueprints\\Vehicles folder.", Ui.Small, Ui.Dim, wrap: true); break; }
+                Ui.Dropdown(r.TakeTop(Ui.Row), "at gun", guns[atGun % guns.Count].Name, guns.Select(g => g.Name).ToList(), atGun % guns.Count, i => atGun = i);
+                Ui.Segments(r.TakeTop(Ui.Row), new[] { "Blue team", "Red team" }, atTeam, t => atTeam = t, new[] { Ui.Blue, Ui.Red });
+                Ui.Label(r.TakeTop(40), "Your designs count as AT guns when named ... AT gun. Turn it or give it a target in the Tanks tab.", Ui.Small, Ui.Dim, wrap: true);
                 break;
             case Zone z:
-                Ui.Label(Line(0, 60), "Zone:");
-                TextButton(Line(60, w - 60), "zone", z.Name, "(click to name it)", v => z.Name = v);
-                y += Row;
-                Slider(Line(0, w), z.Radius, 5, 300, $"Size: {z.Radius:0} m across {z.Radius * 2:0} m", v => { z.Radius = MathF.Round(v); MarksChanged(); });
-                y += Row;
-                Button(Line(0, 34), "-", () => minefield = Math.Max(1, minefield - 4));
-                Button(Line(38, w - 76 - 4), $"Lay a minefield here: {minefield} mines", () => FillZone(z, minefield));
-                Button(Line(w - 34, 34), "+", () => minefield = Math.Min(200, minefield + 4));
-                y += Row;
-                Button(Line(0, w), "Remove this zone (and its rules)", () => { Erase(z); Rebuild(); });
-                y += Row;
+                Ui.Label(r.TakeTop(24), "Zone", Ui.Body, bold: true);
+                Ui.TextBox(r.TakeTop(Ui.Row), "zone name", z.Name, v => z.Name = v, "Name it (rules show this name)");
+                Ui.Slider(r.TakeTop(Ui.Row), z.Radius, 5, 300, $"Radius  {z.Radius:0} m", v => { z.Radius = MathF.Round(v); MarksChanged(); },
+                    "Or drag the ball on its edge");
+                var mines = r.TakeTop(Ui.Row);
+                Ui.Button(mines.TakeRight(130), "Lay minefield", () => FillZone(z, minefield), tip: "Mines spread over the zone, 6 m apart at least");
+                Ui.Stepper(mines, $"{minefield} mines", () => minefield = Math.Max(1, minefield - 4), () => minefield = Math.Min(200, minefield + 4));
+                Ui.Button(r.TakeTop(Ui.Row), "Remove zone and its rules", () => { Erase(z); Rebuild(); }, Ui.Look.Danger);
                 break;
             case Mine mine:
-                Ui.Label(Line(0, w), "AT mine (the game's own: set off by a vehicle on it)");
-                y += Row;
-                Slider(Line(0, w), mine.Power, 1000, 20000, $"Blast: {mine.Power:0} (the game's mines: 5000)", v => mine.Power = MathF.Round(v / 250) * 250);
-                y += Row;
-                Button(Line(0, w), "Remove this mine", () => { Erase(mine); Rebuild(); });
-                y += 2 * Row;
+                Ui.Label(r.TakeTop(24), "Anti-tank mine", Ui.Body, bold: true);
+                Ui.Slider(r.TakeTop(Ui.Row), mine.Power, 1000, 20000, $"Blast  {mine.Power:0}", v => mine.Power = MathF.Round(v / 250) * 250,
+                    "The game's own mines: 5000");
+                Ui.Button(r.TakeTop(Ui.Row), "Remove mine", () => { Erase(mine); Rebuild(); }, Ui.Look.Danger);
                 break;
             case Obstacle o:
-                Ui.Label(Line(0, w), o.Kind == "block" ? "Concrete block (doesn't break)" : "Czech hedgehog (breaks like the game's, 30 000 N)");
-                y += Row;
-                float q = (w - 3 * 4) / 4;
-                Button(Line(0, q), "-15°", () => TurnObstacle(-15));
-                Button(Line(q + 4, q), "+15°", () => TurnObstacle(15));
-                Button(Line(2 * (q + 4), q), o.Kind == "block" ? "Make hedgehog" : "Make block", () => { o.Kind = o.Kind == "block" ? "hedgehog" : "block"; Rebuild(); });
-                Button(Line(3 * (q + 4), q), "Remove", () => { Erase(o); Rebuild(); });
-                y += 3 * Row;
+                Ui.Label(r.TakeTop(24), o.Kind == "block" ? "Concrete block" : "Czech hedgehog", Ui.Body, bold: true);
+                var turn = r.TakeTop(Ui.Row);
+                Ui.Label(turn.TakeLeft(64), "Turn", Ui.Body, Ui.Dim);
+                Ui.Stepper(turn, $"{o.Yaw:0}°", () => TurnObstacle(-15), () => TurnObstacle(15), "15° a step (Q / E; Shift: 1°)");
+                var kind = r.TakeTop(Ui.Row).Columns(2);
+                Ui.Button(kind[0], o.Kind == "block" ? "Make it a hedgehog" : "Make it a block", () => { o.Kind = o.Kind == "block" ? "hedgehog" : "block"; Rebuild(); });
+                Ui.Button(kind[1], "Remove", () => { Erase(o); Rebuild(); }, Ui.Look.Danger);
                 break;
             default:
-                Ui.Label(Line(0, w), "Nothing picked. Zones are the places rules talk about:");
-                y += Row;
-                Ui.Label(Line(0, w), "enter it, hold it, shell it, send tanks to it.");
-                y += 3 * Row;
+                Ui.Label(r.TakeTop(44), "Nothing picked. Pick a tool and click the ground, or click a zone, mine or obstacle on the map.",
+                    Ui.Small, Ui.Dim, wrap: true);
                 break;
         }
+        r.TakeTop(2);
 
-        // The zones, to fly to.
-        Ui.Label(Line(0, w), "Zones (click to fly there):");
-        y += Row;
-        int zoneRows = Math.Max(0, (int)((box.yMax - Pad - 2 * Row - y) / Row));
-        for (int i = 0; i < Math.Min(m.Zones.Count, Math.Min(5, zoneRows)); i++)
+        // The zones, to pick and fly to.
+        if (Ui.Section(r.TakeTop(28), "mission zones", "Zones", note: m.Zones.Count == 0 ? "none yet" : null))
         {
-            var z = m.Zones[i];
-            Button(Line(0, w), $"{z.Id}  {Short(z.Name, 40)}  ({z.Radius:0} m)", () => { missionPick = z; FlyTo(Files.Vector(z.Center), z.Radius * 3); Rebuild(); });
-            y += Row;
+            if (m.Zones.Count == 0) Ui.Label(r.TakeTop(40), "Zones are the places rules talk about: enter it, hold it, shell it, send tanks to it.", Ui.Small, Ui.Dim, wrap: true);
+            else Ui.List(r, "zone list", m.Zones.Count, 28, (i, row) =>
+            {
+                var z = m.Zones[i];
+                Ui.Item(row, Mission.Name(z), $"{z.Radius:0} m", missionPick == z, () => { missionPick = z; FlyTo(Files.Vector(z.Center), z.Radius * 3); Rebuild(); },
+                    "Pick it and fly there");
+            });
         }
         RulesPanel();
     }
@@ -308,126 +303,145 @@ public sealed partial class BattleEditor
 
     static string Describe(string when) => when switch
     {
-        "time" => "time passed", "destroyed" => "tank destroyed", "wipedOut" => "team wiped out", "losses" => "team lost",
-        "teamEnters" => "team enters", "unitEnters" => "tank enters", "holds" => "team holds", _ => when,
+        "time" => "time passes", "destroyed" => "a tank is destroyed", "wipedOut" => "a team is wiped out", "losses" => "a team loses",
+        "teamEnters" => "a team enters", "unitEnters" => "a tank enters", "holds" => "a team holds", _ => when,
     };
 
     static string DescribeAction(string what) => what switch
     {
-        "message" => "message", "victory" => "VICTORY", "defeat" => "DEFEAT", "artillery" => "artillery on", "reserves" => "reserves arrive",
-        "teamTo" => "send team to", "unitTo" => "send tank to", _ => what,
+        "message" => "show a message", "victory" => "VICTORY", "defeat" => "DEFEAT", "artillery" => "artillery on", "reserves" => "reserves arrive",
+        "teamTo" => "send a team to", "unitTo" => "send a tank to", _ => what,
     };
 
-    static string Next(string[] all, string now) => all[(Array.IndexOf(all, now) + 1) % all.Length];
-
-    /// The rules, two lines each: "When <condition>" and "then <action>", every part a button (click to change it).
+    /// The rules, a card each: "When <condition>" and "then <action>", every part a dropdown or a box.
     void RulesPanel()
     {
         var m = M;
-        float width = Math.Min(640, Ui.W - 16 - 512);
-        var box = Panel(new Rect(Ui.W - 16 - width, 56, width, Math.Min(Ui.H - 120, 20 * Row + 2 * Pad)));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float wide) => new(x + left, y, wide, Row - 3);
-        Ui.Label(Line(0, w - 130), $"Rules ({m.Rules.Count}): when this happens, do that (once)");
-        Button(Line(w - 125, 125), "+ Add rule", () =>
+        float width = Math.Min(600, Ui.W - Side - 40 - 48);
+        var box = Ui.Panel(new Rect(Ui.W - 12 - width, Bar + 12, width, Ui.H - Bar - 12 - 42));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(28);
+        Ui.Button(head.TakeRight(110, 0), "+ Add rule", () =>
         {
             m.Rules.Add(new Rule { When = "time", Seconds = 10, Then = new RuleAction { Do = "message", Text = "The battle begins." } });
-            rulesTop = Math.Max(0, m.Rules.Count - RulesShown(box));
-        });
-        y += Row + 4;
-        int shown = RulesShown(box);
-        Ui.Scroll(box, by => rulesTop = Math.Clamp(rulesTop - by, 0, Math.Max(0, m.Rules.Count - shown)));
-        var units = file.Units.Select(u => u.Id).ToArray();
-        var zones = m.Zones.Select(z => z.Id).ToArray();
-        string ZoneName(string? id) => m.Zones.FirstOrDefault(z => z.Id == id) is { } z ? Short(Mission.Name(z), 14) : "pick zone";
-        string Cycle(string[] all, string? now) => all.Length == 0 ? "" : all[(Array.IndexOf(all, now ?? "") + 1) % all.Length];
-        for (int i = rulesTop; i < Math.Min(m.Rules.Count, rulesTop + shown); i++)
+            Ui.ShowRow("rules", m.Rules.Count - 1, 1);
+        }, tip: "When something happens, do something (once)");
+        Ui.Label(head, $"Rules · {m.Rules.Count}", Ui.Heading, bold: true);
+        Ui.Label(r.TakeTop(20), "When this happens, do that. Each rule runs once.", Ui.Small, Ui.Dim);
+        if (m.Rules.Count == 0)
         {
-            var r = m.Rules[i];
-            var a = r.Then;
-            float c = 0;
-            Rect Next2(float wide) { var rect = Line(c, wide); c += wide + 4; return rect; }
-            Ui.Label(Next2(70), $"{i + 1}. When");
-            Button(Next2(120), Describe(r.When), () => { r.When = Next(Mission.Conditions, r.When); if (r.When == "time" && r.Seconds < 1) r.Seconds = 30; });
-            void Team(Action<int> set, int now) => Button(Next2(70), $"Team {now + 1}", () => set(1 - now));
-            void Seconds(float now, Action<float> set) { Button(Next2(26), "-", () => set(Math.Max(0, now - (now > 60 ? 10 : 5)))); Ui.Label(Next2(56), $"{now:0} s"); Button(Next2(26), "+", () => set(now + (now >= 60 ? 10 : 5))); }
-            switch (r.When)
+            Ui.Label(r.TakeTop(44), "No rules: the battle is the game's own, fought to the last tank.", Ui.Body, Ui.Dim, wrap: true);
+            return;
+        }
+        var units = file.Units.Select(u => u.Id).ToList();
+        var zoneIds = m.Zones.Select(z => z.Id).ToList();
+        var zoneNames = m.Zones.Select(z => Mission.Name(z)).ToList();
+        var conditions = Mission.Conditions.ToList();
+        var actions = Mission.Actions.ToList();
+        var teams = new[] { "Team 1", "Team 2" };
+        const float card = 2 * Ui.Row + 3 * Ui.Gap + 8;
+        Ui.List(r, "rules", m.Rules.Count, card, (i, area) =>
+        {
+            var rule = m.Rules[i];
+            var a = rule.Then;
+            var inner = area.Inset(0, 3);
+            Ui.Fill(inner, new Color(1, 1, 1, 0.03f));
+            var rows = inner.Inset(8, 4);
+            var when = rows.TakeTop(Ui.Row);
+            Ui.Close(when.TakeRight(28, 0), () => m.Rules.Remove(rule), "Remove this rule");
+            Ui.Label(when.TakeLeft(74), $"{i + 1}  When", Ui.Body, Ui.Dim);
+            Ui.Dropdown(when.TakeLeft(168), $"rule {i} when", Describe(rule.When), conditions.Select(Describe).ToList(), conditions.IndexOf(rule.When),
+                k => { rule.When = conditions[k]; if (rule.When is "time" or "holds" && rule.Seconds < 1) rule.Seconds = 30; });
+            void Team(ref Rect line, string id, int now, Action<int> set) => Ui.Dropdown(line.TakeLeft(96), id, teams[now % 2], teams, now % 2, set);
+            void Unit(ref Rect line, string id, string? now, Action<string> set)
             {
-                case "time": Seconds(r.Seconds, v => r.Seconds = v); break;
-                case "destroyed": Button(Next2(110), r.Unit ?? "pick tank", () => r.Unit = Cycle(units, r.Unit)); break;
-                case "wipedOut": Team(v => r.Team = v, r.Team); break;
-                case "losses":
-                    Team(v => r.Team = v, r.Team);
-                    Button(Next2(26), "-", () => r.Count = Math.Max(1, r.Count - 1)); Ui.Label(Next2(56), $"{r.Count} tanks"); Button(Next2(26), "+", () => r.Count++);
-                    break;
-                case "teamEnters": Team(v => r.Team = v, r.Team); Button(Next2(110), ZoneName(r.Zone), () => r.Zone = Cycle(zones, r.Zone)); break;
-                case "unitEnters": Button(Next2(80), r.Unit ?? "pick tank", () => r.Unit = Cycle(units, r.Unit)); Button(Next2(110), ZoneName(r.Zone), () => r.Zone = Cycle(zones, r.Zone)); break;
-                case "holds": Team(v => r.Team = v, r.Team); Button(Next2(100), ZoneName(r.Zone), () => r.Zone = Cycle(zones, r.Zone)); Seconds(r.Seconds, v => r.Seconds = v); break;
+                if (units.Count == 0) { Ui.Label(line.TakeLeft(110), "no tanks", Ui.Body, Ui.Faint); return; }
+                Ui.Dropdown(line.TakeLeft(96), id, now ?? "pick tank", units, now == null ? -1 : units.IndexOf(now), k => set(units[k]));
             }
-            Button(new Rect(x + w - 26, y, 26, Row - 3), "x", () => m.Rules.Remove(r));
-            y += Row;
-            c = 0;
-            Ui.Label(Next2(50), "    then");
-            Button(Next2(120), DescribeAction(a.Do), () => a.Do = Next(Mission.Actions, a.Do));
+            void ZoneOf(ref Rect line, string id, string? now, Action<string> set)
+            {
+                if (zoneIds.Count == 0) { Ui.Label(line.TakeLeft(130), "no zones yet", Ui.Body, Ui.Faint); return; }
+                int at = now == null ? -1 : zoneIds.IndexOf(now);
+                Ui.Dropdown(line.TakeLeft(130), id, at >= 0 ? zoneNames[at] : "pick zone", zoneNames, at, k => set(zoneIds[k]));
+            }
+            void Seconds(ref Rect line, string id, float now, Action<float> set) => Ui.NumberBox(line.TakeLeft(80), id, now, set, 0, 3600, "0", "Seconds", " s");
+            switch (rule.When)
+            {
+                case "time": Seconds(ref when, $"rule {i} seconds", rule.Seconds, v => rule.Seconds = v); break;
+                case "destroyed": Unit(ref when, $"rule {i} unit", rule.Unit, v => rule.Unit = v); break;
+                case "wipedOut": Team(ref when, $"rule {i} team", rule.Team, v => rule.Team = v); break;
+                case "losses":
+                    Team(ref when, $"rule {i} team", rule.Team, v => rule.Team = v);
+                    Ui.NumberBox(when.TakeLeft(96), $"rule {i} count", rule.Count, v => rule.Count = Math.Max(1, (int)v), 1, 64, "0", "Tanks lost", " tanks");
+                    break;
+                case "teamEnters": Team(ref when, $"rule {i} team", rule.Team, v => rule.Team = v); ZoneOf(ref when, $"rule {i} zone", rule.Zone, v => rule.Zone = v); break;
+                case "unitEnters": Unit(ref when, $"rule {i} unit", rule.Unit, v => rule.Unit = v); ZoneOf(ref when, $"rule {i} zone", rule.Zone, v => rule.Zone = v); break;
+                case "holds":
+                    Team(ref when, $"rule {i} team", rule.Team, v => rule.Team = v);
+                    ZoneOf(ref when, $"rule {i} zone", rule.Zone, v => rule.Zone = v);
+                    Seconds(ref when, $"rule {i} seconds", rule.Seconds, v => rule.Seconds = v);
+                    break;
+            }
+            var then = rows.TakeTop(Ui.Row);
+            Ui.Label(then.TakeLeft(74), "   then", Ui.Body, Ui.Dim);
+            Ui.Dropdown(then.TakeLeft(168), $"rule {i} do", DescribeAction(a.Do), actions.Select(DescribeAction).ToList(), actions.IndexOf(a.Do), k => a.Do = actions[k]);
             switch (a.Do)
             {
                 case "message":
                 case "victory":
                 case "defeat":
-                    TextButton(new Rect(x + c, y, w - c, Row - 3), $"rule{i}", a.Text, a.Do == "message" ? "(click to type the message)" : "(click to type a line under the banner)", v => a.Text = v);
+                    Ui.TextBox(then, $"rule {i} text", a.Text, v => a.Text = v, a.Do == "message" ? "Type the message" : "A line under the banner");
                     break;
                 case "artillery":
-                    Button(Next2(90), ZoneName(r.ActionZone(m)?.Id), () => a.Zone = Cycle(zones, r.ActionZone(m)?.Id));
-                    Button(Next2(26), "-", () => a.Shells = Math.Max(1, a.Shells - 4)); Ui.Label(Next2(64), $"{a.Shells} shells"); Button(Next2(26), "+", () => a.Shells += 4);
-                    Button(Next2(66), $"{Mission.Calibre(a.Power)} mm", () => a.Power = Mission.PowerOf(Mission.Calibres.FirstOrDefault(k => k > Mission.Calibre(a.Power), Mission.Calibres[0])));
-                    Button(Next2(26), "-", () => a.Seconds = Math.Max(1, a.Seconds - 5)); Ui.Label(Next2(40), $"{a.Seconds:0} s"); Button(Next2(26), "+", () => a.Seconds += 5);
+                    ZoneOf(ref then, $"rule {i} action zone", rule.ActionZone(m)?.Id, v => a.Zone = v);
+                    Ui.NumberBox(then.TakeLeft(88), $"rule {i} shells", a.Shells, v => a.Shells = Math.Max(1, (int)v), 1, 200, "0", "How many shells", " shells");
+                    var calibres = Mission.Calibres.Select(k => $"{k} mm").ToList();
+                    int calibre = Math.Max(0, Array.IndexOf(Mission.Calibres, Mission.Calibre(a.Power)));
+                    Ui.Dropdown(then.TakeLeft(90), $"rule {i} calibre", calibres[calibre], calibres, calibre, k => a.Power = Mission.PowerOf(Mission.Calibres[k]));
+                    Seconds(ref then, $"rule {i} action seconds", a.Seconds, v => a.Seconds = Math.Max(1, v));
                     break;
-                case "reserves": Team(v => a.Team = v, a.Team); break;
-                case "teamTo": Team(v => a.Team = v, a.Team); Button(Next2(110), ZoneName(r.ActionZone(m)?.Id), () => a.Zone = Cycle(zones, r.ActionZone(m)?.Id)); break;
-                case "unitTo": Button(Next2(80), a.Unit ?? "pick tank", () => a.Unit = Cycle(units, a.Unit)); Button(Next2(110), ZoneName(r.ActionZone(m)?.Id), () => a.Zone = Cycle(zones, r.ActionZone(m)?.Id)); break;
+                case "reserves": Team(ref then, $"rule {i} action team", a.Team, v => a.Team = v); break;
+                case "teamTo": Team(ref then, $"rule {i} action team", a.Team, v => a.Team = v); ZoneOf(ref then, $"rule {i} action zone", rule.ActionZone(m)?.Id, v => a.Zone = v); break;
+                case "unitTo": Unit(ref then, $"rule {i} action unit", a.Unit, v => a.Unit = v); ZoneOf(ref then, $"rule {i} action zone", rule.ActionZone(m)?.Id, v => a.Zone = v); break;
             }
-            y += Row + 6;
-        }
-        if (m.Rules.Count > shown) Ui.Label(new Rect(x, box.y + box.height - Row - Pad, w, Row - 3), $"Rules {rulesTop + 1}-{Math.Min(m.Rules.Count, rulesTop + shown)} of {m.Rules.Count} (the wheel scrolls)");
-        else if (m.Rules.Count == 0) Ui.Label(Line(0, w), "No rules: the battle is the game's own (fought to the last tank).");
+        });
     }
-
-    static int RulesShown(Rect box) => Math.Max(1, (int)((box.height - 2 * Pad - 2 * Row) / (2 * Row + 6)));
 
     // ---------- in the battle ----------
 
     /// The mission's messages, and its end banner (the battle paused) with what to do next.
     void MissionOverlay()
     {
-        
-        float y = 56;
+        float y = 64;
         foreach (var (text, _) in Mission.Messages.ToList())
         {
-            Ui.Box(new Rect((Ui.W - 640) / 2f, y, 640, 30), text);
-            y += 34;
+            float width = Math.Min(Ui.W - 40, Math.Max(360, Ui.Width(text) + 48));
+            Ui.Box(new Rect((Ui.W - width) / 2f, y, width, 36), text);
+            y += 42;
         }
         if (Mission.Banner is not { } banner) return;
         ShowCursor();
-        var box = new Rect((Ui.W - 560) / 2f, Ui.H * 0.3f, 560, 190);
-        Ui.Box(box, "");
-        Ui.Box(box, ""); // twice, darker: GUI.color (for a tint) is stripped in this build
-        Ui.Box(new Rect(box.x + 20, box.y + 20, box.width - 40, 60), banner.Won ? $"\n***   {banner.Title}   ***" : $"\n{banner.Title}");
-        Ui.Label(new Rect(box.x + 24, box.y + 92, box.width - 48, 40), banner.Text);
-        float b = (box.width - 40 - 18) / 4;
+        Ui.Shade();
+        var box = Ui.Panel(new Rect((Ui.W - 620) / 2f, Ui.H * 0.3f, 620, 230));
+        var r = box.Inset(24, 20);
+        Ui.Label(r.TakeTop(44), banner.Title, Ui.Big + 4, banner.Won ? Ui.Amber : Ui.Danger, Ui.Center, bold: true);
+        Ui.Label(r.TakeTop(60), banner.Text, Ui.Body, Ui.Ink, Ui.Center, wrap: true);
+        var buttons = r.TakeBottom(Ui.Row + 4);
         if (Gauntlet.IsCurrent(Battle.Playing))
         {
-            if (Gauntlet.CanRefit)
-                Button(new Rect(box.x + 20, box.y + 140, 240, 30), "Repair & refit", Gauntlet.Refit);
-            Button(new Rect(box.x + 280, box.y + 140, 260, 30), "End run · Main menu", Gauntlet.EndRun);
+            var g = buttons.Columns(2);
+            if (Gauntlet.CanRefit) Ui.Button(g[0], "Repair & refit", Gauntlet.Refit, Ui.Look.Primary);
+            Ui.Button(g[1], "End run · Main menu", Gauntlet.EndRun);
             return;
         }
-        Button(new Rect(box.x + 20, box.y + 140, b, 30), "Edit battle", SwitchToEditMode);
-        Button(new Rect(box.x + 26 + b, box.y + 140, b, 30), "Play again", () =>
+        var b = buttons.Columns(4);
+        Ui.Button(b[0], "Edit battle", SwitchToEditMode);
+        Ui.Button(b[1], "Play again", () =>
         {
             Mission.Dismiss();
             if (Battle.Mode is { } mode && Battle.Playing is { } again) Say(Battle.Play(mode, again) ?? "Playing again.");
-        });
-        Button(new Rect(box.x + 32 + 2 * b, box.y + 140, b, 30), "Keep playing", () => Mission.Dismiss());
-        Button(new Rect(box.x + 38 + 3 * b, box.y + 140, b, 30), "Main menu", () => ReturnToMainMenu());
+        }, Ui.Look.Primary);
+        Ui.Button(b[2], "Keep playing", () => Mission.Dismiss());
+        Ui.Button(b[3], "Main menu", () => ReturnToMainMenu());
     }
 }

@@ -652,7 +652,7 @@ internal static partial class MainMenu
 
     // The Custom Battle screen's weather presets (MapConfigurator's), by name.
     static readonly string[] CloudNames = { "Clear", "Cloudy", "High Clouds", "Overcast" };
-    static readonly string[] FogNames = { "None", "Light", "Medium", "Heavy", "Very Heavy" };
+    static readonly string[] FogNames = BattleFog.Names.ToArray();
 
     static string Next(string[] all, string now) => all[(Array.IndexOf(all, now) + 1) % all.Length];
 

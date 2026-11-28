@@ -15,6 +15,23 @@ internal static class BattleLighting
 {
     static LightingScope? scope;
     static string? failed;
+    static string? fogApplied;
+
+    /// The battle's fog, set on the game's environment once the battle runs and again whenever it's changed. A restart
+    /// sets the launch fog back, so it's applied again after one. The editor keeps fog off while it's open.
+    internal static void Fog(DeathmatchGameMode? mode, BattleFile? battle)
+    {
+        if (mode == null || battle == null || mode.gameState != DeathmatchGameMode.ModeState.Running || Battle.RestartQueued)
+        { fogApplied = null; return; }
+        string key = mode.GetInstanceID() + ":" + battle.Fog;
+        if (fogApplied == key) return;
+        fogApplied = key;
+        int set = 0;
+        foreach (var controller in Object.FindObjectsOfType<EnvironmentController>())
+            if (controller != null && controller.gameObject.scene.handle == mode.gameObject.scene.handle)
+            { controller.SetFogDistance(BattleFog.Distance(battle.Fog)); set++; }
+        Trace.Write($"Fog: {battle.Fog} ({BattleFog.Distance(battle.Fog):0} m) on {Battle.Map(mode)}, {set} environment controllers");
+    }
 
     internal static void Update(DeathmatchGameMode? mode, BattleFile? battle, Camera? camera)
     {

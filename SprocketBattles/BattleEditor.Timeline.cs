@@ -7,7 +7,7 @@ namespace SprocketBattles;
 /// playhead (the time cursor), the cuts (which camera is shown when), a track of keys for each camera and each keyed
 /// tank. Click or drag on the ruler or a track to move the playhead (the view follows the picked camera), drag a key to
 /// retime it, drag a cut's edge to move it, click a track's name to pick it, + adds a key (or a cut) at the playhead.
-/// The wheel zooms, Shift + wheel scrolls through time. Drawn with boxes and labels only (the game strips the rest).
+/// The wheel zooms, Shift + wheel scrolls through time. Drawn with the Ui kit.
 public sealed partial class BattleEditor
 {
     float tlStart, tlSpan = 30;                   // the seconds the timeline shows
@@ -18,7 +18,7 @@ public sealed partial class BattleEditor
     Action<float>? tlDrag;
     Action? tlDone;
 
-    const float TrackHeight = 24, Ruler = 24, Header = 170;
+    const float TrackHeight = 26, Ruler = 26, Header = 190;
 
     float TimeAt(float x) => tlStart + (x - tlX0) / Math.Max(1, tlX1 - tlX0) * tlSpan;
     float XAt(float t) => tlX0 + (t - tlStart) / tlSpan * (tlX1 - tlX0);
@@ -28,20 +28,20 @@ public sealed partial class BattleEditor
     List<BattleUnit> KeyedTanks() =>
         C.Replay != null ? new() : file.Units.Where(u => C.Tanks.Any(t => t.Unit == u.Id && t.Keys.Count > 0) || u == selected).ToList();
 
-    void Timeline()
+    /// The timeline along the bottom; returns its top edge (the panels above end there).
+    float Timeline()
     {
         var c = C;
         tlHits.Clear();
         var tanks = KeyedTanks();
         int rows = 1 + Math.Max(1, c.Cameras.Count) + tanks.Count + (c.Replay != null ? 1 : 0);
-        float height = Ruler + rows * TrackHeight + 10;
-        var box = Panel(new Rect(16, Ui.H - 16 - height, Ui.W - 32, height));
+        float height = Math.Min(Ruler + rows * TrackHeight + 16, Ui.H * 0.42f);
+        var box = Ui.Panel(new Rect(12, Ui.H - 12 - height, Ui.W - 24, height));
         tlArea = box;
-        Ui.Box(box, ""); Ui.Box(box, ""); // see-through box style: darker drawn again, so the timeline reads over the map
-        tlX0 = box.x + Header + 8; tlX1 = box.xMax - 12;
+        tlX0 = box.x + Header + 10; tlX1 = box.xMax - 14;
         Ui.Scroll(box, by =>
         {
-            float focus = Mouse.current is { } m ? TimeAt(m.position.ReadValue().x) : tlStart + tlSpan / 2;
+            float focus = TimeAt(Ui.Mouse.x);
             if (Keyboard.current?.shiftKey.isPressed == true) tlStart = Math.Max(0, tlStart - by * tlSpan * 0.1f);
             else
             {
@@ -51,36 +51,42 @@ public sealed partial class BattleEditor
             }
         });
         float end = tlStart + tlSpan;
+        var lineColour = new Color(1, 1, 1, 0.07f);
 
-        // The ruler: a tick every step (1-2-5 so they're at least 60 pixels apart), the time on each.
-        var ruler = new Rect(tlX0, box.y + 4, tlX1 - tlX0, Ruler - 4);
-        Ui.Box(ruler, "");
+        // The playhead's time and steps, over the track names.
+        var head = new Rect(box.x + 8, box.y + 5, Header - 4, Ruler - 6);
+        Ui.Button(head.TakeLeft(30, 2), "-1", () => { scrub = Math.Max(0, scrub - 1); ScrubCameraView(scrub); }, Ui.Look.Quiet, tip: "Playhead back 1 s", size: Ui.Small);
+        Ui.Button(head.TakeRight(30, 2), "+1", () => { scrub += 1; ScrubCameraView(scrub); }, Ui.Look.Quiet, tip: "Playhead on 1 s", size: Ui.Small);
+        Ui.Label(head, $"{scrub:0.0} / {c.Length:0.0} s", Ui.Small, Ui.Ink, Ui.Center);
+
+        // The ruler: a tick every step (1-2-5, at least 60 pixels apart), the time on each.
+        var ruler = new Rect(tlX0, box.y + 5, tlX1 - tlX0, Ruler - 6);
+        Ui.Fill(ruler, Ui.Field);
         float step = new[] { 0.1f, 0.2f, 0.5f, 1, 2, 5, 10, 20, 30, 60, 120 }.FirstOrDefault(s => s / tlSpan * (tlX1 - tlX0) >= 60, 300);
         for (float t = MathF.Ceiling(tlStart / step) * step; t <= end; t += step)
         {
             float x = XAt(t);
-            GUI.Button(new Rect(x, ruler.yMax - 8, 2, 8), "");
-            Ui.Label(new Rect(x + 3, ruler.y, 60, 18), step < 1 ? $"{t:0.0}" : $"{t:0}");
+            Ui.Fill(new Rect(x, ruler.yMax - 7, 1, 7), Ui.Faint, square: true);
+            Ui.Label(new Rect(x + 4, ruler.y, 56, ruler.height), step < 1 ? $"{t:0.0}" : $"{t:0}", Ui.Small, Ui.Dim);
         }
-        Ui.Label(new Rect(box.x + 8, box.y + 4, Header, 18), $"{scrub:0.0} s / {c.Length:0.0} s");
         tlHits.Add((ruler, () => Scrubbing()));
-        // The end: the cinematic stops there (at its last key until the mark is dragged).
-        if (c.Length >= tlStart && c.Length <= end)
-        {
-            var mark = new Rect(XAt(c.Length) - 18, ruler.y, 36, Ruler - 4);
-            GUI.Button(mark, "End");
-            tlHits.Add((mark, () => Retime(c.Length, v => c.End = Math.Max(0.1f, v))));
-        }
 
         float y = box.y + Ruler + 4;
+        Rect Name(float at) => new(box.x + 8, at, Header - 38, TrackHeight - 3);
+        Rect Plus(float at) => new(box.x + Header - 26, at, 24, TrackHeight - 3);
         Rect Track(float at) => new(tlX0, at, tlX1 - tlX0, TrackHeight - 3);
         bool Visible(float t) => t >= tlStart - 0.01f && t <= end + 0.01f;
+        void Key(Rect area, bool picked, string label = "")
+        {
+            Ui.Fill(area, picked ? Ui.Amber : Color.Lerp(Ui.Ink, Ui.Dim, 0.35f));
+            if (label.Length > 0) Ui.Label(area, label, Ui.Small, picked ? Ui.OnAmber : Ui.Back, Ui.Center, bold: true);
+        }
 
-        // Cuts: a bar for each stretch, named after the camera shown; drag a cut's left edge to move it.
-        Button(new Rect(box.x + 8, y, Header - 34, TrackHeight - 3), "Cuts", () => { });
-        Button(new Rect(box.x + Header - 22, y, 26, TrackHeight - 3), "+", AddCut);
+        // Cuts: a bar for each stretch, named after the camera it shows; drag a cut's edge to move it.
+        Ui.Label(Name(y), "Cuts", Ui.Body, Ui.Dim);
+        Ui.Button(Plus(y), "+", AddCut, Ui.Look.Quiet, tip: "Cut to the picked camera at the playhead");
         var track = Track(y);
-        Ui.Box(track, "");
+        Ui.Fill(track, lineColour);
         tlHits.Add((track, () => Scrubbing()));
         var cuts = c.Cuts.OrderBy(k => k.Time).ToList();
         float from = 0;
@@ -91,8 +97,9 @@ public sealed partial class BattleEditor
             float a = Math.Max(XAt(from), tlX0), b = Math.Min(XAt(to), tlX1);
             if (b - a > 4 && c.Cameras.Count > 0)
             {
-                Ui.Box(new Rect(a, y + 2, b - a, TrackHeight - 7), "");
-                Ui.Label(new Rect(a + 6, y + 1, b - a - 8, TrackHeight - 4), shown < c.Cameras.Count ? Short(c.Cameras[shown].Name, Math.Max(4, (int)((b - a) / 7))) : "?");
+                var bar = new Rect(a + 1, y + 2, b - a - 2, TrackHeight - 7);
+                Ui.Fill(bar, shown == cam ? Color.Lerp(Ui.Raised, Ui.Amber, 0.25f) : Ui.Raised);
+                Ui.Label(bar.Inset(6, 0), shown < c.Cameras.Count ? c.Cameras[shown].Name : "?", Ui.Small, Ui.Ink);
             }
             if (i < cuts.Count)
             {
@@ -102,42 +109,45 @@ public sealed partial class BattleEditor
                 if (Visible(cut.Time))
                 {
                     var edge = new Rect(XAt(cut.Time) - 4, y, 8, TrackHeight - 3);
-                    GUI.Button(edge, "");
+                    Ui.Fill(new Rect(edge.x + 3, edge.y, 2, edge.height), Ui.Amber, square: true);
                     tlHits.Add((edge, () => Retime(cut.Time, v => cut.Time = v)));
                 }
             }
         }
         y += TrackHeight;
 
-        // A track for each camera: its keys.
         if (c.Replay is { } replay)
         {
-            Ui.Label(new Rect(box.x + 8, y, Header - 12, TrackHeight - 3), "Recorded tanks");
-            var recorded = Track(y); Ui.Box(recorded, "");
+            Ui.Label(Name(y), "Recording", Ui.Body, Ui.Dim);
+            var recorded = Track(y);
+            Ui.Fill(recorded, lineColour);
             float a = Math.Max(XAt(0), tlX0), b = Math.Min(XAt(replay.Duration), tlX1);
-            if (b > a) Ui.Box(new Rect(a, y + 3, b - a, TrackHeight - 7), "");
-            tlHits.Add((recorded, () => Scrubbing())); y += TrackHeight;
+            if (b > a) Ui.Fill(new Rect(a, y + 4, b - a, TrackHeight - 11), new Color(Ui.Ink.r, Ui.Ink.g, Ui.Ink.b, 0.18f));
+            tlHits.Add((recorded, () => Scrubbing()));
+            y += TrackHeight;
         }
+
+        // A track for each camera: its keys.
         for (int i = 0; i < c.Cameras.Count; i++)
         {
             int index = i;
-            var cam = c.Cameras[i];
-            Toggle(new Rect(box.x + 8, y, Header - 34, TrackHeight - 3), index == this.cam, " " + Short(cam.Name, 18), () => { this.cam = index; camKey = -1; Rebuild(); });
-            Button(new Rect(box.x + Header - 22, y, 26, TrackHeight - 3), "+", () => { this.cam = index; AddCamKey(); });
+            var camera = c.Cameras[i];
+            Ui.Item(Name(y), camera.Name, null, index == cam, () => { cam = index; camKey = -1; selected = null; Rebuild(); }, "Pick this camera");
+            Ui.Button(Plus(y), "+", () => { cam = index; AddCamKey(); }, Ui.Look.Quiet, tip: "Key it where the view is now, at the playhead");
             track = Track(y);
-            Ui.Box(track, "");
+            Ui.Fill(track, lineColour);
             tlHits.Add((track, () => Scrubbing()));
-            for (int k = 0; k < cam.Keys.Count; k++)
+            for (int k = 0; k < camera.Keys.Count; k++)
             {
-                var key = cam.Keys[k];
+                var key = camera.Keys[k];
                 if (!Visible(key.Time)) continue;
                 int keyIndex = k;
-                bool picked = index == this.cam && k == camKey;
-                var diamond = new Rect(XAt(key.Time) - (picked ? 9 : 6), y + 1, picked ? 18 : 12, TrackHeight - 5);
-                GUI.Button(diamond, picked ? "*" : "");
-                tlHits.Add((diamond, () =>
+                bool picked = index == cam && k == camKey;
+                var mark = new Rect(XAt(key.Time) - (picked ? 7 : 5), y + (picked ? 2 : 4), picked ? 14 : 10, TrackHeight - (picked ? 7 : 11));
+                Key(mark, picked);
+                tlHits.Add((mark.Inset(-3, -2), () =>
                 {
-                    this.cam = index; camKey = keyIndex; scrub = key.Time; ScrubCameraView(scrub); Rebuild();
+                    cam = index; camKey = keyIndex; selected = null; scrub = key.Time; ScrubCameraView(scrub); Rebuild();
                     return Retime(key.Time, v => key.Time = v);
                 }));
             }
@@ -145,28 +155,28 @@ public sealed partial class BattleEditor
         }
         if (c.Cameras.Count == 0)
         {
-            Ui.Label(new Rect(box.x + 8, y, Header + (tlX1 - tlX0), TrackHeight - 3), "No cameras yet: + New in the panel above, fly the view where you want it, then + on its track.");
+            Ui.Label(new Rect(box.x + 8, y, tlX1 - box.x - 8, TrackHeight - 3), "No cameras yet: fly the view to a shot, then + Camera in the panel above.", Ui.Small, Ui.Dim);
             y += TrackHeight;
         }
 
-        // A track for each keyed tank (and the picked one): its keys, ! where it fires.
+        // A track for each keyed tank (and the picked one): its keys, a bar for each drive until it arrives.
         foreach (var unit in tanks)
         {
             var tankTrack = c.Tanks.FirstOrDefault(t => t.Unit == unit.Id);
-            Toggle(new Rect(box.x + 8, y, Header - 34, TrackHeight - 3), unit == selected, $" Tank {unit.Id}", () => { selected = unit; tankKey = -1; Rebuild(); });
-            Button(new Rect(box.x + Header - 22, y, 26, TrackHeight - 3), "+", () => { selected = unit; AddTankKey(unit); });
+            Ui.Item(Name(y), $"Tank {unit.Id}", null, unit == selected, () => { selected = unit; tankKey = -1; Rebuild(); }, "Pick this tank's keys",
+                mark: TeamColours[unit.Team % 2]);
+            Ui.Button(Plus(y), "+", () => { selected = unit; AddTankKey(unit); }, Ui.Look.Quiet, tip: "Key it at the playhead");
             track = Track(y);
-            Ui.Box(track, "");
+            Ui.Fill(track, lineColour);
             tlHits.Add((track, () => Scrubbing()));
-            // Each "drive to": a bar from its key to when the tank gets there (or the key that ends it first).
             if (tankTrack != null)
                 foreach (var drive in Cinema.Legs(unit, tankTrack).GroupBy(p => p.Value))
                 {
                     if (drive.Key.Arrives is not { } at) continue;
                     float a = Math.Max(XAt(drive.Min(p => p.Key.Time)), tlX0), b = Math.Min(XAt(Math.Min(at, drive.Key.Ends)), tlX1);
                     if (b - a < 2) continue;
-                    GUI.Button(new Rect(a, y + TrackHeight - 9, b - a, 6), "");
-                    if (at <= drive.Key.Ends && XAt(at) < tlX1 - 70) Ui.Label(new Rect(XAt(at) + 3, y + 1, 90, TrackHeight - 4), $"there {at:0.0} s");
+                    Ui.Fill(new Rect(a, y + TrackHeight - 8, b - a, 4), new Color(Ui.Amber.r, Ui.Amber.g, Ui.Amber.b, 0.45f), square: true);
+                    if (at <= drive.Key.Ends && XAt(at) < tlX1 - 70) Ui.Label(new Rect(XAt(at) + 4, y, 90, TrackHeight - 4), $"there {at:0.0} s", Ui.Small, Ui.Dim);
                 }
             if (tankTrack != null)
                 for (int k = 0; k < tankTrack.Keys.Count; k++)
@@ -176,10 +186,9 @@ public sealed partial class BattleEditor
                     int keyIndex = k;
                     bool picked = unit == selected && k == tankKey;
                     string label = (key.DriveTo != null ? "D" : key.Drives ? "d" : "") + (key.ShootAt != null ? "S" : key.Aims ? "A" : "") + (key.Fire ? "!" : "");
-                    var diamond = new Rect(XAt(key.Time) - 6, y + 2, Math.Max(12, 9 * label.Length + 4), TrackHeight - 7);
-                    if (picked) diamond = new Rect(diamond.x - 3, diamond.y - 1, diamond.width + 6, diamond.height + 2);
-                    GUI.Button(diamond, picked ? "*" + label : label);
-                    tlHits.Add((diamond, () =>
+                    var mark = new Rect(XAt(key.Time) - 6, y + 2, Math.Max(12, 9 * label.Length + 6), TrackHeight - 7);
+                    Key(mark, picked, label);
+                    tlHits.Add((mark.Inset(-2, -1), () =>
                     {
                         selected = unit; tankKey = keyIndex; scrub = key.Time; ViewAt(scrub);
                         return Retime(key.Time, v => key.Time = v);
@@ -188,20 +197,25 @@ public sealed partial class BattleEditor
             y += TrackHeight;
         }
 
-        // The end down through the tracks, then the playhead, over everything.
+        // The end (drag it on the ruler), then the playhead over everything.
         if (c.Length >= tlStart && c.Length <= end)
         {
-            var line = new Rect(XAt(c.Length) - 1, box.y + Ruler, 3, height - Ruler - 4);
-            Ui.Box(line, ""); Ui.Box(line, "");
+            float x = XAt(c.Length);
+            Ui.Fill(new Rect(x - 1, box.y + Ruler, 2, box.height - Ruler - 4), new Color(Ui.Danger.r, Ui.Danger.g, Ui.Danger.b, 0.7f), square: true);
+            var mark = new Rect(x - 18, ruler.y, 36, ruler.height);
+            Ui.Fill(mark, Ui.Danger);
+            Ui.Label(mark, "End", Ui.Small, Ui.Ink, Ui.Center, bold: true);
+            Ui.Tip(mark, "The film ends here: drag to change");
+            tlHits.Add((mark, () => Retime(c.Length, v => c.End = Math.Max(0.1f, v))));
         }
         if (Visible(scrub))
         {
             float x = XAt(scrub);
-            GUI.Button(new Rect(x - 1, box.y + 2, 3, box.height - 4), "");
-            GUI.Button(new Rect(x - 7, box.y + 2, 14, 10), "");
+            Ui.Fill(new Rect(x - 1, box.y + 4, 2, box.height - 8), Ui.Amber, square: true);
+            Ui.Fill(new Rect(x - 6, box.y + 4, 12, 9), Ui.Amber);
         }
+        return box.y;
     }
-
     /// Dragging the playhead: the view follows the picked camera.
     Action<float> Scrubbing() => t => { scrub = Snap(t); ScrubCameraView(scrub); };
 
