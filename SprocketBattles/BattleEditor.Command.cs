@@ -282,10 +282,6 @@ public sealed partial class BattleEditor
         Colour(l.gameObject, colour);
     }
 
-    // ---------- on screen ----------
-
-    static Rect CommandPanel => new(16, 56, 560, 10 * Row + 2 * Pad);
-
     // ---------- force control: one tank's drive, guns and trigger yours ----------
 
     VehicleBehaviour? puppet;
@@ -334,31 +330,34 @@ public sealed partial class BattleEditor
     void PuppetPanel()
     {
         if (puppet == null || Puppet.Of(puppet) is not { } s) return;
-        var box = Panel(new Rect(16, CommandPanel.yMax + 8, 560, 8 * Row + 2 * Pad));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        Ui.Label(Line(0, w), $"Force control: {s.Name} ({TankSide(puppet)}). Arrows drive, G fires.");
-        y += Row;
-        float t = (w - 3 * 4) / 4;
-        Toggle(Line(0, t), s.Drive, " Drive", () => { s.Drive = !s.Drive; Puppet.Changed(); });
-        Toggle(Line(t + 4, t), s.Aim, " Aim", () => { s.Aim = !s.Aim; Puppet.Changed(); });
-        Toggle(Line(2 * (t + 4), t), s.HoldFire, " Hold fire", () => { s.HoldFire = !s.HoldFire; Puppet.Changed(); });
-        Toggle(Line(3 * (t + 4), t), aimAtMouse, " Aim at mouse", () => { aimAtMouse = !aimAtMouse; if (!aimAtMouse) s.AimAt = null; });
-        y += Row;
-        Slider(Line(0, w), cruise, -1, 1, $"Cruise throttle: {cruise:0.00} (arrows override)", v => cruise = MathF.Round(v * 20) / 20);
-        y += Row;
+        float height = 2 * Ui.Pad + 32 + 2 * 34 + 36 + (aimAtMouse ? 32 : 72) + 36;
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, Bar + 12, Inspector, height));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Close(head.TakeRight(26, 0), ReleasePuppet, "Release: back to its AI");
+        Ui.Label(head, $"Driving {s.Name} · {TankSide(puppet)}", Ui.Heading, bold: true);
+        var checks1 = r.TakeTop(28).Columns(2);
+        Ui.Check(checks1[0], s.Drive, "Drive", () => { s.Drive = !s.Drive; Puppet.Changed(); }, "Off: its AI drives");
+        Ui.Check(checks1[1], s.Aim, "Aim", () => { s.Aim = !s.Aim; Puppet.Changed(); }, "Off: its AI aims");
+        var checks2 = r.TakeTop(28).Columns(2);
+        Ui.Check(checks2[0], s.HoldFire, "Hold fire", () => { s.HoldFire = !s.HoldFire; Puppet.Changed(); }, "Its AI won't shoot either");
+        Ui.Check(checks2[1], aimAtMouse, "Aim at mouse", () => { aimAtMouse = !aimAtMouse; if (!aimAtMouse) s.AimAt = null; }, "Off: aim with the sliders");
+        Ui.Slider(r.TakeTop(Ui.Row), cruise, -1, 1, $"Cruise  {cruise:0.00}", v => cruise = MathF.Round(v * 20) / 20, "Throttle when no arrow key is held");
         if (!aimAtMouse)
         {
-            Slider(Line(0, w), s.Turret, -180, 180, $"Turret: {s.Turret:0}° from the hull's front", v => s.Turret = MathF.Round(v));
-            y += Row;
-            Slider(Line(0, w), s.Gun, -20, 45, $"Gun elevation: {s.Gun:0}°", v => s.Gun = MathF.Round(v));
-            y += Row;
+            Ui.Slider(r.TakeTop(Ui.Row), s.Turret, -180, 180, $"Turret  {s.Turret:0}° from the front", v => s.Turret = MathF.Round(v));
+            Ui.Slider(r.TakeTop(Ui.Row), s.Gun, -20, 45, $"Gun  {s.Gun:0}° up", v => s.Gun = MathF.Round(v));
         }
-        else { Ui.Label(Line(0, w), "The guns aim where the mouse points on the map."); y += 2 * Row; }
-        Button(Line(0, t), "Fire", () => s.Shots++);
-        Button(Line(t + 4, t), "Stop", () => { cruise = 0; s.Throttle = 0; s.Steer = 0; });
-        Button(Line(2 * (t + 4), t), "Look at it", () => { if (view != null) { var p = puppet.Position; pitch = 35; view.transform.SetPositionAndRotation(p + Quaternion.Euler(0, yaw, 0) * new Vector3(0, 12, -22), Quaternion.Euler(pitch, yaw, 0)); } });
-        Button(Line(3 * (t + 4), t), "Release", ReleasePuppet);
+        else Ui.Label(r.TakeTop(26), "Arrow keys drive · the guns aim at the mouse · G fires", Ui.Small, Ui.Dim);
+        var buttons = r.TakeTop(Ui.Row).Columns(3, 4);
+        Ui.Button(buttons[0], "Fire", () => s.Shots++, Ui.Look.Primary, tip: "G");
+        Ui.Button(buttons[1], "Stop", () => { cruise = 0; s.Throttle = 0; s.Steer = 0; });
+        Ui.Button(buttons[2], "Look at it", () =>
+        {
+            if (view == null) return;
+            var p = puppet.Position; pitch = 35;
+            view.transform.SetPositionAndRotation(p + Quaternion.Euler(0, yaw, 0) * new Vector3(0, 12, -22), Quaternion.Euler(pitch, yaw, 0));
+        });
     }
 
     void CommandPanels()
@@ -368,7 +367,10 @@ public sealed partial class BattleEditor
             if (t != null && OnScreen(t, out var s))
             {
                 var p = Ui.ToLogical(new Vector2(s.x, s.y));
-                Ui.Label(new Rect(p.x - 60, p.y - 24, 260, 22), name, Ui.Small);
+                float width = Ui.Width(name, Ui.Small) + 14;
+                var tag = new Rect(p.x - width / 2, p.y - 32, width, 22);
+                Ui.Fill(tag, new Color(0, 0, 0, 0.55f));
+                Ui.Label(tag, name, Ui.Small, Ui.Ink, Ui.Center);
             }
         // The box being dragged (screen pixels, counted up from the bottom).
         var mouse = Mouse.current;
@@ -383,44 +385,58 @@ public sealed partial class BattleEditor
             Ui.Fill(new Rect(area.xMax - 1, area.y, 1, area.height), Ui.Amber, square: true);
         }
 
-        var box = Panel(CommandPanel);
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        Ui.Label(Line(0, w), $"Command view: {chosen.Count} selected{(paused ? "      PAUSED" : "")}");
-        y += Row;
-        float b = (w - 3 * 4) / 4;
-        Button(Line(0, b), paused ? "Resume" : "Pause", () => Pause(!paused));
-        Button(Line(b + 4, b), "Select all", () => { chosen.Clear(); chosen.AddRange(seen.Where(Pickable)); nextDraw = nextLook = 0; });
-        Button(Line(2 * (b + 4), b), allRoutes ? "Lines: all" : "Lines: selected", () => { allRoutes = !allRoutes; nextDraw = nextLook = 0; });
-        Button(Line(3 * (b + 4), b), "Back to driving", () => StopCommand());
-        y += Row;
-        string group = TeamName(showTeam) + (Battle.Playing?.FreeForAll == true ? " group" : " only");
-        Button(Line(0, b), showTeam < 0 ? "Pick: all tanks" : $"Pick: {group}", () => { showTeam = showTeam < 1 ? showTeam + 1 : -1; });
-        Button(Line(b + 4, b), "Drive it", DriveChosen);
-        Button(Line(2 * (b + 4), b), "Force stop", ForceStopChosen);
-        Button(Line(3 * (b + 4), b), Battle.OverrideGame ? "Override: on" : "Override: off", () => Battle.OverrideGame = !Battle.OverrideGame);
-        y += Row;
-        Button(Line(0, b), "Release to AI", FreeChosen);
-        Ui.Label(Line(b + 4, w - b - 4), "Force stop: holds position; new move / attack releases it.");
-        y += Row;
-        string sight = Battle.SightEvery == 0 ? $"auto (now 1 in {Battle.SightNow})" : Battle.SightEvery == 1 ? "game rate" : $"1 in {Battle.SightEvery}";
-        Button(Line(0, b), "AI sight: " + sight.Replace("auto (now ", "auto (").Replace("game rate", "full"), () => Battle.SightEvery = (Battle.SightEvery + 1) % 4);
-        Button(Line(b + 4, b), puppet != null && chosen.Count == 1 && chosen[0].Pointer == puppet.Pointer ? "Controlling" : "Take control", TakeChosen);
-        Ui.Label(Line(2 * (b + 4), 2 * b + 4), $"{1000 / Math.Max(1, frameMs):0} fps, {frameMs:0.0} ms, {physicsPerFrame:0.0} physics steps/frame");
-        y += Row;
-        Ui.Label(Line(0, w), $"{seen.Count} tanks, {Battle.AICount} AIs, mod {modMs:0.00} ms/frame. * = your orders only (Override).");
-        y += Row;
+        // Across the top: the battle's clock and what applies to all of it.
+        var bar = new Rect(0, 0, Ui.W, Bar);
+        Ui.Fill(bar, Ui.Back, square: true, blocks: true);
+        Ui.Fill(new Rect(0, Bar - 1, Ui.W, 1), Ui.Edge, square: true);
+        Ui.Block(bar);
+        var top = bar.Inset(10, 8);
+        Ui.Label(top.TakeLeft(170), "Command view", Ui.Heading, bold: true);
+        Ui.Label(top.TakeLeft(300), $"{seen.Count} tanks · {chosen.Count} selected" + (paused ? " · paused" : ""), Ui.Body, paused ? Ui.Amber : Ui.Dim);
+        Ui.Button(top.TakeRight(150), "Back to driving", () => StopCommand(), Ui.Look.Quiet, tip: $"{Plugin.CommandKey} too");
+        Ui.Button(top.TakeRight(110), paused ? "Resume" : "Pause", () => Pause(!paused), paused ? Ui.Look.Primary : Ui.Look.Normal, tip: "Space");
         if (Battle.Playing != null)
+            Ui.Button(top.TakeRight(150), "Record battle", RecordRunningBattle, tip: "Record a replay from now, without restarting the battle");
+
+        // The left panel: what the selected tanks do.
+        var box = Ui.Panel(new Rect(12, Bar + 12, Side, Ui.H - Bar - 12 - 42));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Label(head, "Orders", Ui.Heading, bold: true);
+        Ui.Label(head, chosen.Count == 0 ? "none selected" : $"{chosen.Count} selected", Ui.Small, Ui.Dim, Ui.Right);
+        bool ffa = Battle.Playing?.FreeForAll == true;
+        Ui.Segments(r.TakeTop(Ui.Row), new[] { "All", ffa ? "Blue group" : "Blue", ffa ? "Red group" : "Red" }, showTeam + 1, i => showTeam = i - 1,
+            new[] { Ui.Amber, Ui.Blue, Ui.Red }, "Which tanks a click or a box picks");
+        var row1 = r.TakeTop(Ui.Row).Columns(2);
+        Ui.Button(row1[0], "Select all", () => { chosen.Clear(); chosen.AddRange(seen.Where(Pickable)); nextDraw = nextLook = 0; });
+        Ui.Button(row1[1], allRoutes ? "Lines: all" : "Lines: selected", () => { allRoutes = !allRoutes; nextDraw = nextLook = 0; }, on: allRoutes,
+            tip: "Show every tank's route and target, or the selected ones' (P)");
+        var row2 = r.TakeTop(Ui.Row).Columns(2);
+        Ui.Button(row2[0], "Force stop", ForceStopChosen, tip: "Hold position; a new move or attack releases it");
+        Ui.Button(row2[1], "Release to AI", FreeChosen, tip: "Drop your orders: the game's AI takes over");
+        var row3 = r.TakeTop(Ui.Row).Columns(2);
+        Ui.Button(row3[0], "Drive it", DriveChosen, tip: "Get into the selected tank yourself");
+        bool controlling = puppet != null && chosen.Count == 1 && chosen[0].Pointer == puppet.Pointer;
+        Ui.Button(row3[1], controlling ? "Controlling" : "Take control", TakeChosen, on: controlling,
+            tip: "Drive and aim the selected tank from up here (arrow keys, mouse, G)");
+        r.TakeTop(2);
+        Ui.Check(r.TakeTop(28), Battle.OverrideGame, "Override the game's orders", () => Battle.OverrideGame = !Battle.OverrideGame,
+            "Tanks you gave orders to ignore the game's own (marked *)");
+        var sight = r.TakeTop(Ui.Row);
+        Ui.Label(sight.TakeLeft(90), "AI sight", Ui.Body, Ui.Dim);
+        string[] sights = { $"Auto (1 in {Battle.SightNow})", "Every frame", "1 in 2 frames", "1 in 3 frames" };
+        Ui.Dropdown(sight, "ai sight", sights[Battle.SightEvery], sights, Battle.SightEvery, i => Battle.SightEvery = i,
+            "How often the AI looks for targets: less often runs big battles faster");
+        var help = r.TakeTop(28);
+        if (Ui.Section(help, "command help", "Mouse and keys", startOpen: false))
         {
-            Button(Line(0, 220), "Record current battle", RecordRunningBattle);
-            Ui.Label(Line(230, w - 230), "Starts now, without restarting.");
+            Ui.Label(r.TakeTop(112), "Left click or drag a box: select (Shift adds) · Esc: none\n"
+                + (ffa ? "Right click the ground: move · right click a tank: attack\n" : "Right click the ground: move · right click an enemy: attack\n")
+                + "Right drag: look · middle drag: pan · wheel: zoom\nSpace: pause · P: all lines · T: look at the selected",
+                Ui.Small, Ui.Dim, wrap: true);
         }
-        y += Row;
-        Ui.Label(Line(0, w), "Left click / drag a box: select tanks (Shift: add). Esc: none.");
-        y += Row;
-        Ui.Label(Line(0, w), Battle.Playing?.FreeForAll == true ? "Right click the ground: move. Right click any other tank: attack." : "Right click the ground: move. Right click an enemy tank: attack.");
-        y += Row;
-        Ui.Label(Line(0, w), $"Right drag: look. Middle drag: pan. Wheel: zoom. Space: pause. P: all lines. {Plugin.CommandKey}: back.");
+        Ui.Label(r.TakeBottom(20), $"{1000 / Math.Max(1, frameMs):0} fps · {physicsPerFrame:0.0} physics steps · {Battle.AICount} AIs · mod {modMs:0.00} ms",
+            Ui.Small, Ui.Dim);
         PuppetPanel();
     }
 }

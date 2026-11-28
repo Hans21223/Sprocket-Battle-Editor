@@ -15,16 +15,14 @@ namespace SprocketBattles;
 /// of its own: a dark map table with a faint grid and amber markings.
 internal static partial class MainMenu
 {
-    static GameObject? canvas;
     static TMP_FontAsset? font;
     static readonly List<UnityAction> keep = new();
     static readonly List<UnityAction<string>> keepText = new();
     static List<(string Path, BattleFile Battle)> battles = new();
-    static int picked, top;
-    static bool choosingMap, deleteArmed, rebuild;
-    static string newName = "", note = "";
+    static int picked;
+    static bool choosingMap, deleteArmed;
+    static string note = "";
     static float noteUntil;
-    static RectTransform? listArea;
     static readonly Dictionary<string, Sprite?> splashes = new();
 
     // The look.
@@ -33,20 +31,16 @@ internal static partial class MainMenu
         Ink = new(0.92f, 0.91f, 0.86f, 1), Dim = new(0.6f, 0.61f, 0.56f, 1), Dark = new(0.08f, 0.07f, 0.04f, 1),
         ButtonColour = new(0.17f, 0.175f, 0.14f, 1), Blue = new(0.3f, 0.5f, 0.95f, 1), Red = new(0.9f, 0.32f, 0.27f, 1);
 
-    const int Cards = 7;
-
-    internal static bool IsOpen => canvas != null || ScreenOpen;
+    internal static bool IsOpen => menuOpen || careerScreen != null;
 
     internal static void Open()
     {
         font ??= TMP_Settings.defaultFontAsset ?? UnityEngine.Object.FindObjectOfType<TextMeshProUGUI>()?.font;
         battles = Files.SavedBattles();
         picked = Math.Clamp(picked, 0, Math.Max(0, battles.Count - 1));
-        top = Math.Clamp(top, 0, Math.Max(0, battles.Count - Cards));
         choosingMap = false;
         deleteArmed = false;
-        if (OpenScreen()) return; // the game's own Scenarios screen
-        Build();
+        menuOpen = true;
     }
 
     internal static void Close()
@@ -57,12 +51,9 @@ internal static partial class MainMenu
 
     static void CloseMenu()
     {
-        actionsFor = -1; quickOpen = false; gauntletOpen = false; importOpen = false; factionPicker = null; typingKey = null; typingDone = null;
+        menuOpen = false; importOpen = false; choosingMap = false;
         CloseCareer();
-        CloseScreen();
-        if (canvas != null) { canvas.SetActive(false); UnityEngine.Object.Destroy(canvas); }
-        canvas = null;
-        listArea = null;
+        Ui.CloseDropdown();
         keep.Clear(); keepText.Clear();
     }
 
@@ -164,188 +155,18 @@ internal static partial class MainMenu
     {
         note = text; noteUntil = Time.unscaledTime + 8;
         if (!IsOpen) Open();
-        else if (screen != null) { shownKey = null; lastShow?.Invoke(); }
-        else rebuild = true;
     }
 
-    /// Every frame: Esc goes back, the wheel scrolls the battles.
+    /// Every frame: Esc closes the open dialog, the map picker, then the menu (typing and lists take their own Esc).
     internal static void Update()
     {
-        FinishClosingScreen();
-        if (CareerScreenUpdate() || !IsOpen || ScreenUpdate()) return;
-        if (rebuild && FallbackRebuildReady()) { rebuild = false; Build(); }
-        if (Keyboard.current is { } keys && keys.escapeKey.wasPressedThisFrame)
+        if (CareerScreenUpdate() || !menuOpen) return;
+        if (Keyboard.current is { } keys && keys.escapeKey.wasPressedThisFrame && !Ui.Busy)
         {
-            if (typingKey != null) { StopTyping(); Build(); }
-            else if (factionPicker != null) { factionPicker = null; Build(); }
-            else if (choosingMap) { choosingMap = false; Build(); }
-            else if (renamedFrame != Time.frameCount) Close();
-            return;
+            if (importOpen) importOpen = false;
+            else if (choosingMap) choosingMap = false;
+            else Close();
         }
-        if (Mouse.current is { } mouse && listArea != null && !choosingMap && mouse.scroll.ReadValue().y is var wheel && wheel != 0
-            && RectTransformUtility.RectangleContainsScreenPoint(listArea, mouse.position.ReadValue()))
-        {
-            int to = Math.Clamp(top - Math.Sign(wheel), 0, Math.Max(0, battles.Count - Cards));
-            if (to != top) { top = to; Build(); }
-        }
-    }
-
-    // ---------- building ----------
-
-    static void Build()
-    {
-        deferFallbackRebuild = false; fallbackReleasedAt = -1; rebuild = false;
-        if (fallbackSettingsScroll != null) fallbackScrollPosition =
-            fallbackSettingsScroll.content.rect.height > fallbackSettingsScroll.viewport.rect.height + 1
-                ? fallbackSettingsScroll.verticalNormalizedPosition : 1;
-        rebuildingFallback = true;
-        try { BuildFallback(); }
-        finally { rebuildingFallback = false; }
-    }
-
-    static void BuildFallback()
-    {
-        fallbackUiGeneration++;
-        if (canvas != null) { canvas.SetActive(false); UnityEngine.Object.Destroy(canvas); }
-        fallbackSettingsScroll = null; keepFallbackScroll.Clear();
-        keep.Clear(); keepText.Clear();
-        canvas = new GameObject("Battle Editor menu", new Il2CppReferenceArray<Il2CppSystem.Type>(new[] { Il2CppType.Of<RectTransform>() }));
-        var c = canvas.AddComponent<Canvas>();
-        c.renderMode = RenderMode.ScreenSpaceOverlay; c.sortingOrder = 31000;
-        var scaler = canvas.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
-        canvas.AddComponent<GraphicRaycaster>();
-        var root = canvas.transform;
-
-        // The table: dark, a faint grid, a bar across the top with an amber line under it.
-        var back = Node("Back", root, 0, 0, 0, 0);
-        back.anchorMin = Vector2.zero; back.anchorMax = Vector2.one; back.sizeDelta = Vector2.zero;
-        back.gameObject.AddComponent<Image>().color = Back;
-        for (int x = 0; x < 1920; x += 64) Fill(root, x, 0, 1, 1080, Grid);
-        for (int y = 0; y < 1080; y += 64) Fill(root, 0, y, 1920, 1, Grid);
-        Fill(root, 0, 0, 1920, 118, Bar);
-        Fill(root, 0, 118, 1920, 4, Amber);
-        for (int i = 0; i < 14; i++) Fill(root, 1920 - 300 + i * 22, 0, 9, 118, new Color(Amber.r, Amber.g, Amber.b, 0.10f)); // hazard stripes
-        var title = Text(root, "BATTLE EDITOR", 60, 18, 900, 64, 54, Amber, TextAlignmentOptions.Left, bold: true);
-        title.characterSpacing = 14;
-        Text(root, "MISSIONS  ·  CINEMATICS  ·  COMMAND", 64, 78, 900, 30, 18, Dim, TextAlignmentOptions.Left).characterSpacing = 8;
-
-        // Left: the saved battles.
-        Btn(root, "Editor", 60, 140, 310, 42, () => SelectSection(MenuSection.Editor), primary: menuSection == MenuSection.Editor);
-        Btn(root, "Playing", 390, 140, 310, 42, () => SelectSection(MenuSection.Playing), primary: menuSection == MenuSection.Playing);
-        Text(root, $"YOUR BATTLES  ({battles.Count})", 60, 192, 310, 34, 22, Ink, TextAlignmentOptions.Left, bold: true).characterSpacing = 4;
-        if (menuSection == MenuSection.Editor)
-            Btn(root, "+  NEW BATTLE", 470, 188, 230, 42, () => { choosingMap = true; maps = null; newName = ""; Build(); }, primary: choosingMap);
-        else
-        {
-            Btn(root, "Quick battle", 390, 188, 100, 42, () => ToggleFallbackMode(false), primary: quickOpen, size: 15);
-            Btn(root, "Gauntlet", 495, 188, 100, 42, () => ToggleFallbackMode(true), primary: gauntletOpen, size: 15);
-            Btn(root, "Career", 600, 188, 100, 42, OpenCareer, size: 15);
-        }
-        listArea = Node("Battles", root, 60, 238, 640, Cards * 100);
-        for (int i = top; i < Math.Min(battles.Count, top + Cards); i++) BattleCard(listArea, i, (i - top) * 100);
-        if (battles.Count == 0) Text(listArea, "No battles yet.\nOpen Editor, choose NEW BATTLE, and place your tanks.", 20, 20, 600, 120, 20, Dim, TextAlignmentOptions.TopLeft);
-        if (battles.Count > Cards) Text(root, $"{top + 1}-{Math.Min(battles.Count, top + Cards)} of {battles.Count}   (mouse wheel)", 60, 238 + Cards * 100 + 4, 640, 26, 16, Dim, TextAlignmentOptions.Left);
-
-        // Right: the battle picked, or the maps for a new one.
-        var right = Node("Picked", root, 760, 146, 1100, 860);
-        if (choosingMap) Maps(right);
-        else if (menuSection == MenuSection.Playing && (quickOpen || gauntletOpen)) FallbackPlaying(right);
-        else if (picked < battles.Count) Details(right, battles[picked]);
-
-        // Bottom: back, and what the keys do in a battle.
-        Btn(root, "BACK", 60, 1006, 200, 48, Close);
-        Text(root, $"Edit battle opens the editor. In a battle: {Plugin.CommandKey} opens commands and force control. Esc closes this menu.",
-             300, 1016, 1560, 30, 17, Dim, TextAlignmentOptions.Right);
-        if (Time.unscaledTime < noteUntil && note.Length > 0)
-        {
-            Fill(root, 560, 950, 800, 44, new Color(0.35f, 0.12f, 0.08f, 0.95f));
-            Text(root, note, 576, 956, 770, 32, 18, Ink, TextAlignmentOptions.Center);
-        }
-    }
-
-    static void BattleCard(Transform parent, int index, float y)
-    {
-        var (path, b) = battles[index];
-        bool on = index == picked;
-        var card = Node("Battle card", parent, 0, y, 640, 96);
-        var image = card.gameObject.AddComponent<Image>();
-        image.color = on ? CardPicked : Card;
-        Click(card.gameObject, image, () => { StopTyping(); picked = index; deleteArmed = false; choosingMap = false; quickOpen = false; gauntletOpen = false; factionPicker = null; Build(); });
-        if (on) { var o = card.gameObject.AddComponent<Outline>(); o.effectColor = Amber; o.effectDistance = new Vector2(2, -2); }
-        int blue = b.Units.Count(u => u.Team == 0), red = b.Units.Count(u => u.Team == 1);
-        // A stripe down its left side: the teams' share of the tanks.
-        float share = blue + red == 0 ? 0.5f : (float)blue / (blue + red);
-        Fill(card, 0, 0, 8, 96 * share, Blue);
-        Fill(card, 0, 96 * share, 8, 96 * (1 - share), Red);
-        Text(card, b.Name, 24, 10, 420, 34, 25, on ? Amber : Ink, TextAlignmentOptions.Left, bold: true);
-        string lineup = b.FreeForAll ? $"Free-for-All · {b.Units.Count} tanks" : $"{blue} vs {red} tanks";
-        Text(card, $"{b.Map}   ·   {lineup}{(b.Mission?.Rules.Count > 0 ? $"   ·   {b.Mission.Rules.Count} rules" : "")}{(b.Cinema?.Cameras.Count > 0 ? "   ·   cinematic" : "")}",
-             24, 50, 600, 28, 17, Dim, TextAlignmentOptions.Left);
-        Text(card, File.GetLastWriteTime(path).ToString("d MMM yyyy"), 440, 14, 180, 26, 15, Dim, TextAlignmentOptions.Right);
-    }
-
-    static void Details(Transform parent, (string Path, BattleFile Battle) entry)
-    {
-        var (path, b) = entry;
-        // The map, big, with the battle's name over its foot.
-        var frame = Node("Map", parent, 0, 0, 1100, 470);
-        var shot = frame.gameObject.AddComponent<Image>();
-        shot.color = new Color(0.15f, 0.16f, 0.13f, 1);
-        if (Splash(b.Map) is { } sprite) { shot.sprite = sprite; shot.color = Color.white; shot.preserveAspect = false; }
-        Fill(frame, 0, 330, 1100, 140, new Color(0, 0, 0, 0.62f));
-        Fill(frame, 0, 466, 1100, 4, Amber);
-        if (menuSection == MenuSection.Editor) TextInput(frame, b.Name, 28, 346, 1040, 56, v => Rename(path, b, v));
-        else Text(frame, b.Name.ToUpperInvariant(), 28, 346, 1040, 56, 44, Ink, TextAlignmentOptions.Left, bold: true).characterSpacing = 3;
-        Text(frame, $"MAP  {b.Map.ToUpperInvariant()}", 30, 408, 1040, 34, 20, Amber, TextAlignmentOptions.Left).characterSpacing = 6;
-
-        // What's in it.
-        var m = b.Mission;
-        int blue = b.Units.Count(u => u.Team == 0), red = b.Units.Count(u => u.Team == 1), reserves = b.Units.Count(u => u.Reserve);
-        float x = 0;
-        void Chip(string text, Color colour)
-        {
-            float w = 26 + text.Length * 11;
-            Fill(parent, x, 490, w, 40, new Color(colour.r * 0.35f, colour.g * 0.35f, colour.b * 0.35f, 1));
-            Fill(parent, x, 490, 4, 40, colour);
-            Text(parent, text, x + 14, 496, w - 16, 30, 18, Ink, TextAlignmentOptions.Left);
-            x += w + 10;
-        }
-        if (b.FreeForAll) Chip($"FREE-FOR-ALL · {b.Units.Count} TANKS", Amber);
-        else { Chip($"BLUE {blue}", Blue); Chip($"RED {red}", Red); }
-        if (reserves > 0) Chip($"RESERVES {reserves}", Dim);
-        if (m != null && m.Rules.Count > 0) Chip($"RULES {m.Rules.Count}", Amber);
-        if (m != null && m.Mines.Count > 0) Chip($"MINES {m.Mines.Count}", new Color(0.75f, 0.3f, 0.2f));
-        if (m != null && m.Zones.Count > 0) Chip($"ZONES {m.Zones.Count}", new Color(0.95f, 0.75f, 0.2f));
-        if (b.Cinema?.Cameras.Count > 0) Chip($"CAMERAS {b.Cinema.Cameras.Count}  {b.Cinema.Length:0} s", new Color(0.4f, 0.85f, 1f));
-
-        // The mission's rules, as sentences.
-        var lines = (m?.Rules ?? new()).Take(5).Select(r => "•  " + Sentence(r, m!)).ToList();
-        if (lines.Count == 0) lines.Add(b.FreeForAll ? "Every tank is an opponent. The last mobile tank wins." : "Defeat the opposing team.");
-        Text(parent, string.Join("\n", lines), 0, 548, 1100, 150, 18, Dim, TextAlignmentOptions.TopLeft);
-        Text(parent, menuSection == MenuSection.Editor
-            ? "Set player tank limits in Edit battle → Mission."
-            : "Choose and edit your tanks on this battle's map, or play with the author's tanks.",
-            0, 712, 1100, 44, 22, Ink, TextAlignmentOptions.Left);
-        float bx = 0;
-        void ActionButton(string text, Action act, bool primary = false, float w = 260) { Btn(parent, text, bx, 776, w, 64, act, primary, 24); bx += w + 20; }
-        if (menuSection == MenuSection.Playing)
-        {
-            ActionButton("CHOOSE TANKS & PLAY", () => ChooseTanksAndPlay(b), primary: true, w: 500);
-            ActionButton("PLAY BATTLE TANKS", () => PlayAuthoredTanks(b), w: 500);
-            return;
-        }
-        if (b.Locked) { Text(parent, "Shared locked by its maker: play it from Playing.", 0, 776, 1100, 64, 24, Dim, TextAlignmentOptions.Left); return; }
-        ActionButton("EDIT BATTLE", () => Start(b, play: false), primary: true);
-        ActionButton("DUPLICATE", () => Duplicate(b), w: 250);
-        ActionButton(deleteArmed ? "SURE? DELETE" : "DELETE", () =>
-        {
-            if (!deleteArmed) { deleteArmed = true; Build(); return; }
-            try { File.Delete(path); } catch (Exception ex) { Tell($"Couldn't delete it: {ex.Message}"); }
-            Open();
-        }, w: 270);
     }
 
     /// A rule as a sentence: "After 30 s: message "The battle begins."".
@@ -442,30 +263,6 @@ internal static partial class MainMenu
     static List<(string Map, string Splash, string ScenarioSplash, int Spawns)>? maps;
     static readonly Dictionary<string, int> enemySpawnCapacities = new(StringComparer.Ordinal);
 
-    static void Maps(Transform parent)
-    {
-        Text(parent, "NEW BATTLE: PICK A MAP", 0, 0, 800, 40, 28, Amber, TextAlignmentOptions.Left, bold: true).characterSpacing = 5;
-        Text(parent, "NAME", 0, 58, 120, 40, 18, Dim, TextAlignmentOptions.Left).characterSpacing = 4;
-        TextInput(parent, newName, 90, 52, 600, 44, v => newName = v, keepOnChange: true);
-        var maps = MapList();
-        for (int i = 0; i < maps.Count; i++)
-        {
-            var (map, splash, _, _) = maps[i];
-            float x = (i % 3) * 370, y = 120 + (i / 3) * 330;
-            var card = Node("Map card", parent, x, y, 350, 310);
-            var image = card.gameObject.AddComponent<Image>();
-            image.color = Card;
-            Click(card.gameObject, image, () => Start(new BattleFile { Name = string.IsNullOrWhiteSpace(newName) ? UniqueName($"{map} battle") : newName.Trim(), Map = map }, play: false));
-            var picture = Node("Picture", card, 8, 8, 334, 236);
-            var shot = picture.gameObject.AddComponent<Image>();
-            shot.color = new Color(0.16f, 0.17f, 0.14f, 1);
-            shot.raycastTarget = false;
-            if (Splash(map, splash) is { } sprite) { shot.sprite = sprite; shot.color = Color.white; }
-            Text(card, map.ToUpperInvariant(), 14, 254, 330, 40, 24, Ink, TextAlignmentOptions.Left, bold: true).characterSpacing = 3;
-        }
-        if (maps.Count == 0) Text(parent, "Couldn't find the game's maps.", 0, 120, 800, 40, 20, Dim, TextAlignmentOptions.Left);
-    }
-
     // ---------- doing ----------
 
     static void Start(BattleFile b, bool play)
@@ -497,7 +294,7 @@ internal static partial class MainMenu
         copy.Name = UniqueName(b.Name + " copy");
         Directory.CreateDirectory(Files.Battles);
         SavedFiles.Write(Files.BattlePath(copy.Name), copy.ToJson(), overwrite: false);
-        picked = 0; top = 0;
+        picked = 0;
         Open();
     }
 
@@ -525,7 +322,7 @@ internal static partial class MainMenu
         {
             var (battle, path, added, reused) = Sharing.Import(zip, Files.Root, Files.BattlePath);
             Trace.Write($"menu: put in {zip} as {path}: {added} designs added, {reused} already there");
-            importOpen = false; sharedZips = null; picked = 0; top = 0;
+            importOpen = false; sharedZips = null; picked = 0;
             Open();
             Tell($"{battle.Name} is in your battles. " +
                  (added > 0 ? $"{added} of its designs went into the {Sharing.Faction} faction." : "Its designs were already there."));
@@ -548,7 +345,7 @@ internal static partial class MainMenu
         b.Name = name;
         try { SavedFiles.Write(to, b.ToJson(), overwrite: false); File.Delete(path); }
         catch (Exception ex) { Tell($"Couldn't rename it: {ex.Message}"); return; }
-        picked = 0; top = 0;
+        picked = 0;
         Open();
     }
 

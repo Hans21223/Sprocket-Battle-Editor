@@ -293,8 +293,8 @@ internal static class Ui
         return t;
     }
 
-    /// A picture (a render texture or a loaded image) stretched over `a`.
-    internal static void Picture(Rect a, Texture? texture, Color? tint = null)
+    /// A picture (a render texture or a loaded image) over `a`: stretched, or with `crop` cut to fill it unstretched.
+    internal static void Picture(Rect a, Texture? texture, Color? tint = null, bool crop = false)
     {
         if (texture == null) return;
         var p = nPic < pics.Count ? pics[nPic] : NewPic();
@@ -303,6 +303,13 @@ internal static class Ui
         Place(p.R, a);
         if (p.I.texture == null || p.I.texture.Pointer != texture.Pointer) p.I.texture = texture;
         p.I.color = tint ?? Color.white;
+        var uv = new Rect(0, 0, 1, 1);
+        if (crop && texture.width > 0 && texture.height > 0 && a.width > 0 && a.height > 0)
+        {
+            float picture = (float)texture.width / texture.height, area = a.width / a.height;
+            uv = picture > area ? new Rect((1 - area / picture) / 2, 0, area / picture, 1) : new Rect(0, (1 - picture / area) / 2, 1, picture / area);
+        }
+        p.I.uvRect = uv;
     }
 
     static Pic NewPic()

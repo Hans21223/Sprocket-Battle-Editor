@@ -33,20 +33,7 @@ internal static partial class MainMenu
     static T Pick<T>(IReadOnlyList<T> list, int index) => list[(index % list.Count + list.Count) % list.Count];
     static Color Swatch(int i) { var c = CareerBanner.Palette[i]; return new Color(c.R / 255f, c.G / 255f, c.B / 255f, 1); }
 
-    static void AddCareerRows(List<(string Key, string Text, Action Click, Action Hover, bool Dim)> wanted) =>
-        wanted.Add(("career", "Career", OpenCareer, ShowCareer, false));
-
-    static void ShowCareer()
-    {
-        var s = Career.Load();
-        Show($"career {s?.Id} {s?.Week} {s?.Credits}", "Career",
-            s == null ? "Run a tank design company through your country's war, one week a turn: contracts, research, and your tanks on the front. Click to start one."
-                : $"{s.Company.Name}, {s.Country.Name} against {s.Enemy.Name}: week {s.Week}, {s.Today:d MMMM yyyy}. Funds {s.Credits:N0}. Click to open the career.",
-            new[] { "Your country takes the enemy capital" }, new[] { "Your country's capital falls" }, new[] { "CAREER" },
-            s != null ? SplashPath(s.Sectors[s.EnemyTarget >= 0 ? s.EnemyTarget : s.Home].Map, scenario: true) : MapList().FirstOrDefault().ScenarioSplash ?? "");
-    }
-
-    internal static void OpenCareer() { StopTyping(); careerPicked = -1; BuildCareer(); }
+    internal static void OpenCareer() { Ui.CancelTyping(); careerPicked = -1; BuildCareer(); }
 
     static void CloseCareer()
     {

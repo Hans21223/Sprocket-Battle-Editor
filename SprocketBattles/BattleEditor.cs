@@ -1046,6 +1046,7 @@ public sealed partial class BattleEditor : MonoBehaviour
             if (commanding) Guard.Run("Command view panels", CommandPanels);
             if (!editing) Guard.Run("mission overlay", MissionOverlay);
             if (recordingReplay != null) Guard.Run("replay recording", ReplayRecordingPanel);
+            Guard.Run("Battle Editor menu", MainMenu.Draw);
             if (Time.unscaledTime < statusUntil && !string.IsNullOrEmpty(status))
             {
                 float width = Math.Min(Ui.W - 40, Math.Max(360, Ui.Width(status) + 40));
