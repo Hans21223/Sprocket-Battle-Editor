@@ -212,12 +212,12 @@ public sealed partial class BattleEditor
     {
         var m = M;
         float top = 56 + Row + 2 * Pad + 8;
-        var box = Panel(new Rect(16, top, 480, Math.Min(17 * Row + 2 * Pad, Screen.height - top - 16)));
+        var box = Panel(new Rect(16, top, 480, Math.Min(17 * Row + 2 * Pad, Ui.H - top - 16)));
         float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
         Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        GUI.Label(Line(0, w), $"Mission: {m.Rules.Count} rules, {m.Zones.Count} zones, {m.Mines.Count} mines, {m.Obstacles.Count} obstacles");
+        Ui.Label(Line(0, w), $"Mission: {m.Rules.Count} rules, {m.Zones.Count} zones, {m.Mines.Count} mines, {m.Obstacles.Count} obstacles");
         y += Row;
-        GUI.Label(Line(0, w), "Click a tool, then the ground. Without a tool: pick and drag.");
+        Ui.Label(Line(0, w), "Click a tool, then the ground. Without a tool: pick and drag.");
         y += Row;
         float t = (w - 5 * 4) / 6;
         void ToolButton(int i, MissionTool which, string text) =>
@@ -235,17 +235,17 @@ public sealed partial class BattleEditor
         switch (missionTool == MissionTool.ATGun ? "gun" : missionPick)
         {
             case "gun":
-                GUI.Label(Line(0, w), "AT gun: click the ground to place one (a unit like the tanks).");
+                Ui.Label(Line(0, w), "AT gun: click the ground to place one (a unit like the tanks).");
                 y += Row;
-                if (guns.Count == 0) { GUI.Label(Line(0, w), "No AT guns found."); y += 3 * Row; break; }
+                if (guns.Count == 0) { Ui.Label(Line(0, w), "No AT guns found."); y += 3 * Row; break; }
                 Button(Line(0, w - 124), Short(guns[atGun % guns.Count].Name, 40) + "  (click: next)", () => atGun = (atGun + 1) % guns.Count);
                 Button(Line(w - 120, 120), atTeam == 0 ? "Team 1 (blue)" : "Team 2 (red)", () => atTeam = 1 - atTeam);
                 y += Row;
-                GUI.Label(Line(0, w), "The game's own AT guns are marked (base game); yours count if named ... AT.");
+                Ui.Label(Line(0, w), "The game's own AT guns are marked (base game); yours count if named ... AT.");
                 y += 2 * Row;
                 break;
             case Zone z:
-                GUI.Label(Line(0, 60), "Zone:");
+                Ui.Label(Line(0, 60), "Zone:");
                 TextButton(Line(60, w - 60), "zone", z.Name, "(click to name it)", v => z.Name = v);
                 y += Row;
                 Slider(Line(0, w), z.Radius, 5, 300, $"Size: {z.Radius:0} m across {z.Radius * 2:0} m", v => { z.Radius = MathF.Round(v); MarksChanged(); });
@@ -258,7 +258,7 @@ public sealed partial class BattleEditor
                 y += Row;
                 break;
             case Mine mine:
-                GUI.Label(Line(0, w), "AT mine (the game's own: set off by a vehicle on it)");
+                Ui.Label(Line(0, w), "AT mine (the game's own: set off by a vehicle on it)");
                 y += Row;
                 Slider(Line(0, w), mine.Power, 1000, 20000, $"Blast: {mine.Power:0} (the game's mines: 5000)", v => mine.Power = MathF.Round(v / 250) * 250);
                 y += Row;
@@ -266,7 +266,7 @@ public sealed partial class BattleEditor
                 y += 2 * Row;
                 break;
             case Obstacle o:
-                GUI.Label(Line(0, w), o.Kind == "block" ? "Concrete block (doesn't break)" : "Czech hedgehog (breaks like the game's, 30 000 N)");
+                Ui.Label(Line(0, w), o.Kind == "block" ? "Concrete block (doesn't break)" : "Czech hedgehog (breaks like the game's, 30 000 N)");
                 y += Row;
                 float q = (w - 3 * 4) / 4;
                 Button(Line(0, q), "-15°", () => TurnObstacle(-15));
@@ -276,15 +276,15 @@ public sealed partial class BattleEditor
                 y += 3 * Row;
                 break;
             default:
-                GUI.Label(Line(0, w), "Nothing picked. Zones are the places rules talk about:");
+                Ui.Label(Line(0, w), "Nothing picked. Zones are the places rules talk about:");
                 y += Row;
-                GUI.Label(Line(0, w), "enter it, hold it, shell it, send tanks to it.");
+                Ui.Label(Line(0, w), "enter it, hold it, shell it, send tanks to it.");
                 y += 3 * Row;
                 break;
         }
 
         // The zones, to fly to.
-        GUI.Label(Line(0, w), "Zones (click to fly there):");
+        Ui.Label(Line(0, w), "Zones (click to fly there):");
         y += Row;
         int zoneRows = Math.Max(0, (int)((box.yMax - Pad - 2 * Row - y) / Row));
         for (int i = 0; i < Math.Min(m.Zones.Count, Math.Min(5, zoneRows)); i++)
@@ -293,8 +293,6 @@ public sealed partial class BattleEditor
             Button(Line(0, w), $"{z.Id}  {Short(z.Name, 40)}  ({z.Radius:0} m)", () => { missionPick = z; FlyTo(Files.Vector(z.Center), z.Radius * 3); Rebuild(); });
             y += Row;
         }
-        y = box.y + box.height - Pad - 2 * Row;
-        FileButtons(Line, w);
         RulesPanel();
     }
 
@@ -306,17 +304,6 @@ public sealed partial class BattleEditor
         height = Math.Clamp(height, 40, 900);
         var back = Quaternion.Euler(0, yaw, 0) * Vector3.back * (height / MathF.Tan(60 * Mathf.Deg2Rad));
         view.transform.SetPositionAndRotation(at + Vector3.up * height + back, Quaternion.Euler(pitch, yaw, 0));
-    }
-
-    /// Top view, Save, Load saved, Play, Leave: the bottom of every tab's main panel.
-    void FileButtons(Func<float, float, Rect> line, float w)
-    {
-        float b = (w - 4 * 4) / 5;
-        Button(line(0, b), "Top view", ToTopView);
-        Button(line(b + 4, b), "Save", Save);
-        Button(line(2 * (b + 4), b), "Load saved", LoadSaved);
-        Button(line(3 * (b + 4), b), "Play", Play);
-        Button(line(4 * (b + 4), b), "Leave", () => Leave());
     }
 
     static string Describe(string when) => when switch
@@ -337,11 +324,11 @@ public sealed partial class BattleEditor
     void RulesPanel()
     {
         var m = M;
-        float width = Math.Min(640, Screen.width - 16 - 512);
-        var box = Panel(new Rect(Screen.width - 16 - width, 56, width, Math.Min(Screen.height - 120, 20 * Row + 2 * Pad)));
+        float width = Math.Min(640, Ui.W - 16 - 512);
+        var box = Panel(new Rect(Ui.W - 16 - width, 56, width, Math.Min(Ui.H - 120, 20 * Row + 2 * Pad)));
         float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
         Rect Line(float left, float wide) => new(x + left, y, wide, Row - 3);
-        GUI.Label(Line(0, w - 130), $"Rules ({m.Rules.Count}): when this happens, do that (once)");
+        Ui.Label(Line(0, w - 130), $"Rules ({m.Rules.Count}): when this happens, do that (once)");
         Button(Line(w - 125, 125), "+ Add rule", () =>
         {
             m.Rules.Add(new Rule { When = "time", Seconds = 10, Then = new RuleAction { Do = "message", Text = "The battle begins." } });
@@ -349,7 +336,7 @@ public sealed partial class BattleEditor
         });
         y += Row + 4;
         int shown = RulesShown(box);
-        scrollers.Add((box, by => rulesTop = Math.Clamp(rulesTop - by, 0, Math.Max(0, m.Rules.Count - shown))));
+        Ui.Scroll(box, by => rulesTop = Math.Clamp(rulesTop - by, 0, Math.Max(0, m.Rules.Count - shown)));
         var units = file.Units.Select(u => u.Id).ToArray();
         var zones = m.Zones.Select(z => z.Id).ToArray();
         string ZoneName(string? id) => m.Zones.FirstOrDefault(z => z.Id == id) is { } z ? Short(Mission.Name(z), 14) : "pick zone";
@@ -360,10 +347,10 @@ public sealed partial class BattleEditor
             var a = r.Then;
             float c = 0;
             Rect Next2(float wide) { var rect = Line(c, wide); c += wide + 4; return rect; }
-            GUI.Label(Next2(70), $"{i + 1}. When");
+            Ui.Label(Next2(70), $"{i + 1}. When");
             Button(Next2(120), Describe(r.When), () => { r.When = Next(Mission.Conditions, r.When); if (r.When == "time" && r.Seconds < 1) r.Seconds = 30; });
             void Team(Action<int> set, int now) => Button(Next2(70), $"Team {now + 1}", () => set(1 - now));
-            void Seconds(float now, Action<float> set) { Button(Next2(26), "-", () => set(Math.Max(0, now - (now > 60 ? 10 : 5)))); GUI.Label(Next2(56), $"{now:0} s"); Button(Next2(26), "+", () => set(now + (now >= 60 ? 10 : 5))); }
+            void Seconds(float now, Action<float> set) { Button(Next2(26), "-", () => set(Math.Max(0, now - (now > 60 ? 10 : 5)))); Ui.Label(Next2(56), $"{now:0} s"); Button(Next2(26), "+", () => set(now + (now >= 60 ? 10 : 5))); }
             switch (r.When)
             {
                 case "time": Seconds(r.Seconds, v => r.Seconds = v); break;
@@ -371,7 +358,7 @@ public sealed partial class BattleEditor
                 case "wipedOut": Team(v => r.Team = v, r.Team); break;
                 case "losses":
                     Team(v => r.Team = v, r.Team);
-                    Button(Next2(26), "-", () => r.Count = Math.Max(1, r.Count - 1)); GUI.Label(Next2(56), $"{r.Count} tanks"); Button(Next2(26), "+", () => r.Count++);
+                    Button(Next2(26), "-", () => r.Count = Math.Max(1, r.Count - 1)); Ui.Label(Next2(56), $"{r.Count} tanks"); Button(Next2(26), "+", () => r.Count++);
                     break;
                 case "teamEnters": Team(v => r.Team = v, r.Team); Button(Next2(110), ZoneName(r.Zone), () => r.Zone = Cycle(zones, r.Zone)); break;
                 case "unitEnters": Button(Next2(80), r.Unit ?? "pick tank", () => r.Unit = Cycle(units, r.Unit)); Button(Next2(110), ZoneName(r.Zone), () => r.Zone = Cycle(zones, r.Zone)); break;
@@ -380,7 +367,7 @@ public sealed partial class BattleEditor
             Button(new Rect(x + w - 26, y, 26, Row - 3), "x", () => m.Rules.Remove(r));
             y += Row;
             c = 0;
-            GUI.Label(Next2(50), "    then");
+            Ui.Label(Next2(50), "    then");
             Button(Next2(120), DescribeAction(a.Do), () => a.Do = Next(Mission.Actions, a.Do));
             switch (a.Do)
             {
@@ -391,9 +378,9 @@ public sealed partial class BattleEditor
                     break;
                 case "artillery":
                     Button(Next2(90), ZoneName(r.ActionZone(m)?.Id), () => a.Zone = Cycle(zones, r.ActionZone(m)?.Id));
-                    Button(Next2(26), "-", () => a.Shells = Math.Max(1, a.Shells - 4)); GUI.Label(Next2(64), $"{a.Shells} shells"); Button(Next2(26), "+", () => a.Shells += 4);
+                    Button(Next2(26), "-", () => a.Shells = Math.Max(1, a.Shells - 4)); Ui.Label(Next2(64), $"{a.Shells} shells"); Button(Next2(26), "+", () => a.Shells += 4);
                     Button(Next2(66), $"{Mission.Calibre(a.Power)} mm", () => a.Power = Mission.PowerOf(Mission.Calibres.FirstOrDefault(k => k > Mission.Calibre(a.Power), Mission.Calibres[0])));
-                    Button(Next2(26), "-", () => a.Seconds = Math.Max(1, a.Seconds - 5)); GUI.Label(Next2(40), $"{a.Seconds:0} s"); Button(Next2(26), "+", () => a.Seconds += 5);
+                    Button(Next2(26), "-", () => a.Seconds = Math.Max(1, a.Seconds - 5)); Ui.Label(Next2(40), $"{a.Seconds:0} s"); Button(Next2(26), "+", () => a.Seconds += 5);
                     break;
                 case "reserves": Team(v => a.Team = v, a.Team); break;
                 case "teamTo": Team(v => a.Team = v, a.Team); Button(Next2(110), ZoneName(r.ActionZone(m)?.Id), () => a.Zone = Cycle(zones, r.ActionZone(m)?.Id)); break;
@@ -401,8 +388,8 @@ public sealed partial class BattleEditor
             }
             y += Row + 6;
         }
-        if (m.Rules.Count > shown) GUI.Label(new Rect(x, box.y + box.height - Row - Pad, w, Row - 3), $"Rules {rulesTop + 1}-{Math.Min(m.Rules.Count, rulesTop + shown)} of {m.Rules.Count} (the wheel scrolls)");
-        else if (m.Rules.Count == 0) GUI.Label(Line(0, w), "No rules: the battle is the game's own (fought to the last tank).");
+        if (m.Rules.Count > shown) Ui.Label(new Rect(x, box.y + box.height - Row - Pad, w, Row - 3), $"Rules {rulesTop + 1}-{Math.Min(m.Rules.Count, rulesTop + shown)} of {m.Rules.Count} (the wheel scrolls)");
+        else if (m.Rules.Count == 0) Ui.Label(Line(0, w), "No rules: the battle is the game's own (fought to the last tank).");
     }
 
     static int RulesShown(Rect box) => Math.Max(1, (int)((box.height - 2 * Pad - 2 * Row) / (2 * Row + 6)));
@@ -412,20 +399,20 @@ public sealed partial class BattleEditor
     /// The mission's messages, and its end banner (the battle paused) with what to do next.
     void MissionOverlay()
     {
-        if (!commanding) buttons.Clear();
+        
         float y = 56;
         foreach (var (text, _) in Mission.Messages.ToList())
         {
-            GUI.Box(new Rect((Screen.width - 640) / 2f, y, 640, 30), text);
+            Ui.Box(new Rect((Ui.W - 640) / 2f, y, 640, 30), text);
             y += 34;
         }
         if (Mission.Banner is not { } banner) return;
         ShowCursor();
-        var box = new Rect((Screen.width - 560) / 2f, Screen.height * 0.3f, 560, 190);
-        GUI.Box(box, "");
-        GUI.Box(box, ""); // twice, darker: GUI.color (for a tint) is stripped in this build
-        GUI.Box(new Rect(box.x + 20, box.y + 20, box.width - 40, 60), banner.Won ? $"\n***   {banner.Title}   ***" : $"\n{banner.Title}");
-        GUI.Label(new Rect(box.x + 24, box.y + 92, box.width - 48, 40), banner.Text);
+        var box = new Rect((Ui.W - 560) / 2f, Ui.H * 0.3f, 560, 190);
+        Ui.Box(box, "");
+        Ui.Box(box, ""); // twice, darker: GUI.color (for a tint) is stripped in this build
+        Ui.Box(new Rect(box.x + 20, box.y + 20, box.width - 40, 60), banner.Won ? $"\n***   {banner.Title}   ***" : $"\n{banner.Title}");
+        Ui.Label(new Rect(box.x + 24, box.y + 92, box.width - 48, 40), banner.Text);
         float b = (box.width - 40 - 18) / 4;
         if (Gauntlet.IsCurrent(Battle.Playing))
         {

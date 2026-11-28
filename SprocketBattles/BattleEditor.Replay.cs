@@ -216,9 +216,8 @@ public sealed partial class BattleEditor
 
     void ReplayRecordingPanel()
     {
-        buttons.Clear();
-        var box = Panel(new Rect((Screen.width - 540) / 2f, 16, 540, 2 * Row + 2 * Pad));
-        GUI.Label(new Rect(box.x + Pad, box.y + Pad, 524, Row),
+        var box = Panel(new Rect((Ui.W - 540) / 2f, 16, 540, 2 * Row + 2 * Pad));
+        Ui.Label(new Rect(box.x + Pad, box.y + Pad, 524, Row),
             $"Recording replay: {recordingReplay!.Data.Duration:0.0} s. {Plugin.EditorKey}: stop & edit");
         Button(new Rect(box.x + Pad, box.y + Pad + Row, 258, Row - 3), "Stop & edit", () => StopReplayCapture(true));
         Button(new Rect(box.x + 274, box.y + Pad + Row, 258, Row - 3), "Stop & save", () => StopReplayCapture(false));

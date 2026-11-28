@@ -41,6 +41,7 @@ internal static class NativeDesigner
         public Faction? PreviousFaction;
         public bool FactionChanged;
         public bool Loaded, Saving, ReturnQueued, FailureLogged;
+        public bool OnBattleMap; // opened on a battle's own map: that battle's rules, not the map scenario's tech cap
         public Preparation? Battle;
     }
 
@@ -79,16 +80,37 @@ internal static class NativeDesigner
             Directory = System.IO.Path.Combine(Files.Battles, "Drafts", Guid.NewGuid().ToString("N")),
         };
         battle.Designs.Add(path);
-        var next = new Visit { Path = path, Scene = scene, OpenDesigner = () =>
-            scenes!.Load(loadName, new Il2CppReferenceArray<Il2CppSystem.Object>(new Il2CppSystem.Object[]
-            { new GameSetupContext { Mode = SupportedGameModes.Sandbox } }), SceneLoadOptions.None,
-            Il2CppSystem.Threading.CancellationToken.None),
+        var next = new Visit { Path = path, Scene = scene, OpenDesigner = SandboxOn(scenes!, loadName), OnBattleMap = true,
             Battle = battle, Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
         MatchFaction(next);
         visit = next;
         Trace.Write($"designer: preparing '{file.Name}' with up to {file.PickCapacity} player tanks; map='{map}', scene='{scene}', setupMode=Sandbox");
         return true;
     }
+
+    /// The editor's Edit design: `path` opened in the full designer on the battle's `map`. The game's own Save dialog
+    /// keeps it (under any name); `resume` gets the saved file's path, or null when returned without saving.
+    internal static bool BeginEdit(string map, string path, Action<string?> resume)
+    {
+        if (visit != null) return false;
+        var scenes = ISceneManager.Instance ?? UnityEngine.Object.FindObjectOfType<Sprocket.MainMenu>()?.context?.SceneManager;
+        string scene;
+        try { scene = ResolveDesignerScene(scenes, map); }
+        catch (Exception ex)
+        { Trace.Write($"designer: map '{map}' can't open: {ex.Message}"); MainMenu.Tell(ex.Message); return false; }
+        string loadName = MapBridge.Call("CustomMapLoadName", map) ?? scene;
+        var next = new Visit { Path = path, Scene = scene, OpenDesigner = SandboxOn(scenes!, loadName), OnBattleMap = true, Resume = resume,
+            Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
+        MatchFaction(next);
+        visit = next;
+        Trace.Write($"designer: editing {path} on map='{map}', scene='{scene}'");
+        return true;
+    }
+
+    static Func<NativeTask?> SandboxOn(ISceneManager scenes, string loadName) => () =>
+        scenes.Load(loadName, new Il2CppReferenceArray<Il2CppSystem.Object>(new Il2CppSystem.Object[]
+        { new GameSetupContext { Mode = SupportedGameModes.Sandbox } }), SceneLoadOptions.None,
+        Il2CppSystem.Threading.CancellationToken.None);
 
     internal static bool Begin(string path, Action openSandbox, Action<string?> resume)
     {
@@ -177,7 +199,7 @@ internal static class NativeDesigner
                     Trace.Write($"designer: scene='{v.Scene}', actualScene='{game?.gameObject.scene.name}' ready; coreState={core.editorState}");
                     v.SceneLoading = null;
                     v.Core = core;
-                    if (v.Battle != null)
+                    if (v.OnBattleMap)
                     {
                         // The custom battle's era rules govern preparation, rather than this map's stock scenario cap.
                         // Preserve the scene's original value for a visit that ends without destroying the editor.

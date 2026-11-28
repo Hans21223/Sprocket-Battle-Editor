@@ -39,13 +39,13 @@ public sealed partial class BattleEditor
             && HasCameraPov && view != null;
         if (!active) { if (cameraPov != null) cameraPov.enabled = false; return; }
         if (Cinema.CameraAt(Cam!, scrub, id => EditingAnchor(id, scrub)) is not { } pose) return;
-        int previewHeight = Math.Max(1, (int)MathF.Round(384f * Screen.height / Math.Max(1, Screen.width)));
+        // Rendered at the panel's size in screen pixels, so the stretched picture stays sharp.
+        int previewWidth = Math.Max(1, (int)MathF.Round(384f * Ui.Scale));
+        int previewHeight = Math.Max(1, (int)MathF.Round(previewWidth * Ui.H / Math.Max(1, Ui.W)));
         if (cameraPovTexture != null && cameraPovTexture.height != previewHeight) ClearCameraTools();
         if (cameraPov == null)
         {
-            // Native GUI.Label draws an image at its own size. The generated GUI/Graphics.DrawTexture
-            // overloads are stripped in this game, so size this target to the actual preview panel.
-            cameraPovTexture = new RenderTexture(384, previewHeight,
+            cameraPovTexture = new RenderTexture(previewWidth, previewHeight,
                 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             if (!cameraPovTexture.Create())
             { ClearCameraTools(); cameraPovEnabled = false; Say("The camera preview could not open."); return; }
@@ -64,7 +64,7 @@ public sealed partial class BattleEditor
             { ClearCameraTools(); cameraPovEnabled = false; Trace.Write("camera view: " + ex); Say("The camera preview could not open."); return; }
         }
         cameraPov.cullingMask = view!.cullingMask & ~(1 << CameraGizmoLayer);
-        cameraPov.aspect = (float)Screen.width / Math.Max(1, Screen.height);
+        cameraPov.aspect = (float)Ui.W / Math.Max(1, Ui.H);
         cameraPov.transform.SetPositionAndRotation(pose.Position, pose.Rotation);
         cameraPov.fieldOfView = pose.Fov;
         cameraPov.enabled = true;
@@ -73,17 +73,16 @@ public sealed partial class BattleEditor
     bool HasCameraPov => cameraPovEnabled && Cam is { Keys.Count: > 0 } && (selected == null || C.Replay != null);
     float CameraFovValue => Cam is { } track && camKey >= 0 && camKey < track.Keys.Count ? track.Keys[camKey].Fov
         : Cam is { } camera ? Cinema.CameraAt(camera, scrub, id => EditingAnchor(id, scrub))?.Fov ?? view?.fieldOfView ?? 60 : 60;
-    float CameraPovHeight => HasCameraPov ? Row + 384f * Screen.height / Math.Max(1, Screen.width) + 2 * Pad : 0;
+    float CameraPovHeight => HasCameraPov ? Row + 384f * Ui.H / Math.Max(1, Ui.W) + 2 * Pad : 0;
     float CameraDetailsY => 56 + (HasCameraPov ? CameraPovHeight + 8 : 0);
 
     void CameraPovPanel()
     {
         if (!HasCameraPov) return;
-        var box = Panel(new Rect(Screen.width - 416, 56, 400, CameraPovHeight));
-        GUI.Label(new Rect(box.x + Pad, box.y + Pad, 282, Row), $"Camera view: {Short(Cam!.Name, 27)} · {scrub:0.0} s");
+        var box = Panel(new Rect(Ui.W - 416, 56, 400, CameraPovHeight));
+        Ui.Label(new Rect(box.x + Pad, box.y + Pad, 282, Row), $"Camera view: {Short(Cam!.Name, 27)} · {scrub:0.0} s");
         Button(new Rect(box.xMax - 96, box.y + Pad, 88, Row - 3), "View here", () => ViewAt(scrub));
-        if (cameraPovTexture != null)
-            GUI.Label(new Rect(box.x + Pad, box.y + Pad + Row, 384, box.height - Row - 2 * Pad), cameraPovTexture, GUIStyle.none);
+        Ui.Picture(new Rect(box.x + Pad, box.y + Pad + Row, 384, box.height - Row - 2 * Pad), cameraPovTexture);
     }
 
     (int Camera, int Key)? PickCamera(Ray ray)
@@ -118,7 +117,7 @@ public sealed partial class BattleEditor
         {
             cameraDragGrab = ray.GetPoint(distance);
             cameraDragPixelScale = 2 * Vector3.Distance(view.transform.position, pose.Position)
-                * MathF.Tan(view.fieldOfView * MathF.PI / 360) / Math.Max(1, Screen.height);
+                * MathF.Tan(view.fieldOfView * MathF.PI / 360) / Math.Max(1, Ui.H);
             movingCamera = track; movingCameraKey = key;
         }
         Rebuild(); // Highlight the chosen key without moving the editing view inside it.

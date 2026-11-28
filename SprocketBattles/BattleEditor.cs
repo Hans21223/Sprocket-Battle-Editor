@@ -96,12 +96,15 @@ public sealed partial class BattleEditor : MonoBehaviour
     {
         // Native LOD updates can re-enable models while the editor's simulation is frozen.
         // Rendering-off suppresses those models without disabling or relocating their vehicle.
-        if (!editing) return;
-        foreach (var (renderer, _, _) in hiddenRenderers.Values)
-            if (renderer != null && !renderer.forceRenderingOff) renderer.forceRenderingOff = true;
-        foreach (var (renderer, _) in hiddenBelts) renderer.visible = false;
-        foreach (var (source, _) in mutedNativeAudio) if (source != null && !source.mute) source.mute = true;
-        Guard.Run("camera view preview", CameraPovTick);
+        if (editing)
+        {
+            foreach (var (renderer, _, _) in hiddenRenderers.Values)
+                if (renderer != null && !renderer.forceRenderingOff) renderer.forceRenderingOff = true;
+            foreach (var (renderer, _) in hiddenBelts) renderer.visible = false;
+            foreach (var (source, _) in mutedNativeAudio) if (source != null && !source.mute) source.mute = true;
+            Guard.Run("camera view preview", CameraPovTick);
+        }
+        Guard.Run("Battle Editor screen", DrawScreen);
     }
 
     public void Update()
@@ -112,6 +115,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         fixedSteps = 0;
         modTicks = 0;
         modClock.Restart();
+        Guard.Run("Battle Editor input", Ui.Input); // clicks, wheel, drags and typing on what was drawn last frame
         Guard.Run("Battle editor", Tick);
         Guard.Run("Time of day", TickBattleLighting);
         modTicks += modClock.ElapsedTicks;
@@ -156,6 +160,7 @@ public sealed partial class BattleEditor : MonoBehaviour
                         Menu.Opening = null;
                         replayReturn = null;
                         SetEditorFile(picked, Tab.Tanks);
+                        if (selectAfterOpen is { } id) { selectAfterOpen = null; Select(file.Units.FirstOrDefault(u => u.Id == id)); }
                         Say(string.Equals(picked.Map, map, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(picked.Map)
                             ? $"Editing {picked.Name} on {map}." : $"{picked.Name} was made on {picked.Map}, but the game started {map}. Saving keeps it on {map}.");
                     }
@@ -181,17 +186,8 @@ public sealed partial class BattleEditor : MonoBehaviour
             else ResumeEditor();
             return;
         }
-        if (recordingReplay != null)
-        {
-            if (Mouse.current is { } recordingMouse && recordingMouse.leftButton.wasPressedThisFrame
-                && OverPanel(recordingMouse.position.ReadValue())) Click(recordingMouse.position.ReadValue());
-            return;
-        }
-        if (Mission.Banner != null && !editing)
-        {
-            if (Mouse.current is { } m && m.leftButton.wasPressedThisFrame) Click(m.position.ReadValue());
-            return;
-        }
+        if (recordingReplay != null) return; // its strip's buttons answer through the Ui kit
+        if (Mission.Banner != null && !editing) return;
         if (cinemaPlaying)
         {
             if (keys.escapeKey.wasPressedThisFrame || Plugin.CommandKeyDown(keys)) StopCinema("stopped");
@@ -205,16 +201,9 @@ public sealed partial class BattleEditor : MonoBehaviour
         if (commanding) { CommandUpdate(keys); return; }
         if (!editing) return;
         var mouse = Mouse.current;
-        bool overPanel = mouse != null && OverPanel(mouse.position.ReadValue());
-        if (overPanel && mouse!.scroll.ReadValue().y is var wheel && wheel != 0) Scroll(mouse.position.ReadValue(), Math.Sign(wheel));
-        if (mouse != null) Sliding(mouse);
-        if (overPanel && mouse!.leftButton.wasPressedThisFrame)
-        {
-            Click(mouse.position.ReadValue());
-            if (!editing) return; // Play or Leave
-        }
+        bool overPanel = Ui.Over || Ui.Clicked; // the map doesn't act on what the panels took
         if (previewing) { Preview(keys); return; }
-        if (typing != null) { if (!LimitTyping(keys)) Type(keys); return; }
+        if (Ui.Busy) return; // typing, or a dropdown list is open
         if (savedList != null) { if (keys.escapeKey.wasPressedThisFrame) savedList = null; return; } // waits for a pick
         if (replayList != null) { if (keys.escapeKey.wasPressedThisFrame) replayList = null; return; }
         if (tab == Tab.Cinema && mouse != null && CameraMoving(mouse, overPanel)) return;
@@ -289,14 +278,14 @@ public sealed partial class BattleEditor : MonoBehaviour
         Menu.Step();
         MainMenu.Update();
         instance?.ReplayMenuTick();
+        instance?.DesignMenuTick();
     }
 
     void SwitchTab(Tab to)
     {
         if (file.Cinema?.Replay != null && to != Tab.Cinema) return;
-        if (!TryCommitPendingLimit()) return;
         if (tab == Tab.Cinema) ClearCameraTools();
-        tab = to; tool = Tool.Tanks; missionTool = MissionTool.None; drag = Drag.None; typing = null;
+        tab = to; tool = Tool.Tanks; missionTool = MissionTool.None; drag = Drag.None;
         Rebuild();
     }
 
@@ -459,7 +448,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         // the editor (EditKeys), the command view (CommandUpdate) and under the mission's end banner. Off while Esc puts
         // down a tool, a pick, a name being typed, a preview, a selection or a tank under your control. (Switching the
         // game's pause key off and on again is the likely cause of a crash on leaving a battle for the main menu.)
-        bool escPauses = editing ? typing == null && !previewing && savedList == null && replayList == null && tool == Tool.Tanks && missionTool == MissionTool.None && keyPick == KeyPick.None
+        bool escPauses = editing ? !Ui.Busy && !previewing && savedList == null && replayList == null && tool == Tool.Tanks && missionTool == MissionTool.None && keyPick == KeyPick.None
                        : commanding ? chosen.Count == 0 && puppet == null
                        : true;
         var on = InputSystem.ListEnabledActions();
@@ -534,7 +523,6 @@ public sealed partial class BattleEditor : MonoBehaviour
             suspendedView = view != null ? (view.transform.position, view.transform.rotation, view.fieldOfView) : null;
         }
         else { suspendedEditor.Clear(); suspendedView = null; }
-        CancelLimitTyping();
         editing = false;
         tool = Tool.Tanks;
         drag = Drag.None;
@@ -544,7 +532,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         lines.Clear();
         ClearMarks();
         pickable.Clear();
-        previewing = false; typing = null;
+        previewing = false;
         ClearCameraTools();
         replayList = null;
         ClearReplayVisuals();
@@ -738,26 +726,26 @@ public sealed partial class BattleEditor : MonoBehaviour
     /// The eras to pick designs from: all, then the game's (its own and custom ones), oldest first.
     static string[] EraNames() => new[] { "All" }.Concat(Files.EraList().Select(e => e.Name)).ToArray();
 
-    /// The design list cut to the picked faction and era (the design in hand kept if it's in it).
+    /// The design list cut to the picked faction, era and search (the design in hand kept if it's in it), each with
+    /// the note its row shows: its faction when all are listed, else its era (read here once, not every frame).
     void ShowFaction()
     {
         var holding = designs.ElementAtOrDefault(design).Path;
         if (faction != "All" && !allDesigns.Any(d => Files.FactionOf(d.Path) == faction)) faction = "All";
         if (!EraNames().Contains(era)) era = "All";
-        designs = allDesigns.Where(d => (faction == "All" || Files.FactionOf(d.Path) == faction) && (era == "All" || Files.EraOf(d.Path) == era)).ToList();
+        designs = allDesigns.Where(d => (faction == "All" || Files.FactionOf(d.Path) == faction) && (era == "All" || Files.EraOf(d.Path) == era)
+            && (designSearch.Length == 0 || d.Name.Contains(designSearch, StringComparison.OrdinalIgnoreCase))).ToList();
+        designNotes.Clear();
+        foreach (var d in designs) designNotes[d.Path] = faction == "All" ? Files.FactionOf(d.Path) : Files.EraOf(d.Path);
         design = Math.Max(0, designs.FindIndex(d => d.Path == holding));
-        listTop = 0;
+        Ui.ScrollTop("designs");
         PickDesign(design);
     }
-
-    static string Step(string[] all, string now, int by) => all[(Array.IndexOf(all, now) + by + all.Length) % all.Length];
-    void StepFaction(int by) { faction = Step(Factions(), faction, by); ShowFaction(); }
-    void StepEra(int by) { era = Step(EraNames(), era, by); ShowFaction(); }
 
     void PickDesign(int index)
     {
         design = index;
-        if (design < listTop || design >= listTop + ListRows) listTop = Math.Max(0, design - ListRows / 2);
+        Ui.ShowRow("designs", design, 8);
     }
 
     void Turn(float by)
@@ -790,51 +778,24 @@ public sealed partial class BattleEditor : MonoBehaviour
 
     // Load saved: the battles saved on this map, to pick one from (null: the list is closed).
     List<(BattleFile Battle, string When)>? savedList;
-    int savedTop;
 
     void LoadSaved()
     {
-        CancelLimitTyping();
         replayList = null;
         bool replayEdits = file.Cinema?.Replay != null;
         savedList = Files.SavedBattles().Where(b => !b.Battle.Locked && string.Equals(b.Battle.Map, map, StringComparison.OrdinalIgnoreCase))
             .Where(b => (b.Battle.Cinema?.Replay != null) == replayEdits)
             .Select(b => (b.Battle, File.GetLastWriteTime(b.Path).ToString("d MMM HH:mm"))).ToList();
-        savedTop = 0;
+        Ui.ScrollTop("saved battles");
         if (savedList.Count == 0) { savedList = null; Say(replayEdits ? "No saved replay edits on this map yet." : $"No battles saved on {map} yet (Save makes one)."); }
     }
 
     void LoadBattle(BattleFile saved)
     {
-        CancelLimitTyping();
         savedList = null;
         if (saved.Cinema?.Replay == null) replayReturn = null;
         SetEditorFile(saved, tab);
         Say(file.Cinema?.Replay != null ? $"Loaded replay edits: {BattleName}." : $"Loaded {BattleName}: {file.Units.Count} tanks");
-    }
-
-    /// The saved battles on this map, newest first, over everything else until one is picked or it's closed.
-    void SavedPanel()
-    {
-        var list = savedList!;
-        int rows = Math.Clamp((int)((Screen.height - 220) / Row) - 3, 3, 14);
-        var box = Panel(new Rect((Screen.width - 560) / 2f, 90, 560, (rows + 3) * Row + 2 * Pad));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        GUI.Label(Line(0, w - 90), $"Battles saved on {map} ({list.Count}): click one to load it");
-        Button(Line(w - 85, 85), "Close", () => savedList = null);
-        y += Row + 4;
-        for (int i = savedTop; i < Math.Min(list.Count, savedTop + rows); i++, y += Row)
-        {
-            var (b, when) = list[i];
-            int rules = b.Mission?.Rules.Count ?? 0;
-            string extra = (rules > 0 ? $", {rules} rules" : "") + (b.Cinema?.Cameras.Count > 0 ? ", cinematic" : "");
-            string lineup = b.FreeForAll ? $"FFA, {b.Units.Count} tanks" : $"{b.Units.Count(u => u.Team == 0)} vs {b.Units.Count(u => u.Team == 1)}";
-            Button(Line(0, w), $"{Short(b.Name, 34)}    {lineup}{extra}    {when}", () => LoadBattle(b));
-        }
-        scrollers.Add((box, by => savedTop = Math.Clamp(savedTop - by, 0, Math.Max(0, list.Count - rows))));
-        y = box.y + box.height - Row - Pad;
-        GUI.Label(Line(0, w), (list.Count > rows ? $"{savedTop + 1}-{Math.Min(list.Count, savedTop + rows)} of {list.Count}, the wheel scrolls. " : "") + "Esc closes.");
     }
 
     // ---------- markers ----------
@@ -1022,7 +983,6 @@ public sealed partial class BattleEditor : MonoBehaviour
 
     void Save()
     {
-        if (!TryCommitPendingLimit()) return;
         file.FreeForAllSpawns = null; // An edited battle always keeps its placed spawn positions.
         file.Map = map;
         if (string.IsNullOrWhiteSpace(file.Name)) file.Name = map;
@@ -1041,11 +1001,6 @@ public sealed partial class BattleEditor : MonoBehaviour
         {
             Trace.Write($"editor play stopped: {reason}");
             Say(reason);
-        }
-        if (!TryCommitPendingLimit())
-        {
-            Trace.Write("editor play stopped: a tank limit needs a valid value");
-            return;
         }
         if (file.Units.Count == 0) { Stop("Place some tanks first."); return; }
         if (file.Units.All(u => u.Reserve)) { Stop("Every tank is a reserve: at least one has to start on the map."); return; }
@@ -1067,252 +1022,297 @@ public sealed partial class BattleEditor : MonoBehaviour
 
     // ---------- on screen ----------
 
-    // The panels: the editor's own (left), the selected tank's or the tab's (right). Clicks on them don't reach the map.
-    const float Row = 26, Pad = 8;
-    const int TankListHeaderRows = 7;
-    int listTop;
-    static int ListRows => Math.Clamp((int)((Screen.height - 56 - (TankListHeaderRows + 5) * Row - 40) / Row), 4, 16);
-    static Rect MainPanel => new(16, 56, 480, (TankListHeaderRows + 3 + ListRows) * Row + 2 * Pad);
-    static Rect ListArea => new(16 + Pad, 56 + Pad + TankListHeaderRows * Row, 480 - 2 * Pad, ListRows * Row);
-    static Rect SelectedPanel => new(Screen.width - 16 - 360, 56, 360, 15 * Row + 2 * Pad);
     static readonly Color PickColour = new(0.2f, 0.85f, 0.95f);
+    const float Bar = 48, Side = 340, Inspector = 360;
+    string designSearch = "";
+    readonly Dictionary<string, string> designNotes = new();
 
-    static bool Inside(Rect r, Vector2 p) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
-
-    // Every panel as last drawn, and the lists the mouse wheel scrolls.
-    readonly List<Rect> panelsDrawn = new();
-    readonly List<(Rect Area, Action<int> By)> scrollers = new();
-
-    Rect Panel(Rect r) { GUI.Box(r, ""); panelsDrawn.Add(r); return r; }
-
-    /// The mouse (Unity counts it up from the bottom of the screen, the panels down from the top) over a panel.
-    bool OverPanel(Vector2 mouse)
-    {
-        var p = new Vector2(mouse.x, Screen.height - mouse.y);
-        return panelsDrawn.Any(r => Inside(r, p));
-    }
-
-    void Scroll(Vector2 mouse, int by)
-    {
-        var p = new Vector2(mouse.x, Screen.height - mouse.y);
-        foreach (var (area, act) in scrollers) if (Inside(area, p)) { act(by); return; }
-    }
-
-    static string Short(string s, int max) => s.Length <= max ? s : s[..(max - 3)] + "...";
-
+    /// The game hides and locks the pointer every frame while you're in a tank: shown again last thing in the frame.
     public void OnGUI()
     {
-        if (pointerHidden && Cursor.visible) Cursor.visible = false; // photo mode: last thing in the frame
-        if (cinemaPlaying) { if (Cursor.visible) Cursor.visible = false; return; } // nothing over the shot
-        if (!editing && !commanding && recordingReplay == null && Time.unscaledTime > statusUntil && Mission.Messages.Count == 0 && Mission.Banner == null) return;
-        long started = System.Diagnostics.Stopwatch.GetTimestamp();
-        panelsDrawn.Clear(); scrollers.Clear(); sliders.Clear();
-        if (editing) { ShowCursor(); Guard.Run("Battle editor panels", Panels); }
-        if (commanding) { ShowCursor(); Guard.Run("Command view panels", CommandPanels); }
-        if (!editing) Guard.Run("mission overlay", MissionOverlay);
-        if (recordingReplay != null) ReplayRecordingPanel();
-        if (Time.unscaledTime < statusUntil) GUI.Box(new Rect((Screen.width - 700) / 2f, 20, 700, 28), status);
-        modTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+        if (pointerHidden || cinemaPlaying) { if (Cursor.visible) Cursor.visible = false; }
+        else if (editing || commanding || Mission.Banner != null) ShowCursor();
     }
 
-    // The panels' buttons as last drawn, clicked from Update: the game keeps the mouse from the on-screen GUI (its
-    // buttons draw, but never hear a click), while the mouse read directly works.
-    readonly List<(Rect Area, Action Act)> buttons = new();
-
-    void Button(Rect area, string text, Action act) { GUI.Button(area, text); buttons.Add((area, act)); }
-    void Toggle(Rect area, bool on, string text, Action act) { GUI.Toggle(area, on, text); buttons.Add((area, act)); }
-
-    /// A left click on a panel: the button under it, if any.
-    void Click(Vector2 mouse)
+    /// Every frame (from LateUpdate): the editor's or command view's screen, the mission's messages and banner, the
+    /// replay recording strip and the message line, drawn with the Ui kit.
+    void DrawScreen()
     {
-        var p = new Vector2(mouse.x, Screen.height - mouse.y);
-        foreach (var (area, act) in buttons.ToList())
-            if (Inside(area, p)) { act(); return; }
+        if (!Ui.Begin()) return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            if (cinemaPlaying) return; // nothing over the shot
+            if (editing) Guard.Run("Battle editor panels", Panels);
+            if (commanding) Guard.Run("Command view panels", CommandPanels);
+            if (!editing) Guard.Run("mission overlay", MissionOverlay);
+            if (recordingReplay != null) Guard.Run("replay recording", ReplayRecordingPanel);
+            if (Time.unscaledTime < statusUntil && !string.IsNullOrEmpty(status))
+            {
+                float width = Math.Min(Ui.W - 40, Math.Max(360, Ui.Width(status) + 40));
+                Ui.Box(new Rect((Ui.W - width) / 2f, editing ? Bar + 10 : 16, width, 34), status);
+            }
+        }
+        finally
+        {
+            Ui.End();
+            modTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+        }
     }
 
     void Panels()
     {
-        buttons.Clear();
         if (previewing) { PreviewPanel(); return; }
+        TopBar();
         if (savedList != null) { SavedPanel(); return; }
         if (replayList != null) { ReplayListPanel(); return; }
-        var tabs = new Rect(16, 56 - Row - 4, 480, Row);
-        if (file.Cinema?.Replay != null)
+        if (file.Cinema?.Replay != null) { CinemaPanels(); return; }
+        switch (tab)
         {
-            GUI.Label(tabs, $"REPLAY EDITOR · {Short(BattleName, 42)}");
-            panelsDrawn.Add(tabs);
-            CinemaPanels();
-            return;
+            case Tab.Mission:
+                if (MissionLimitsPanel()) RulesPanel();
+                else MissionPanels();
+                HintBar();
+                break;
+            case Tab.Cinema: CinemaPanels(); break;
+            default: TankPanels(); HintBar(); break;
         }
-        float third = (tabs.width - 8) / 3;
-        Toggle(new Rect(tabs.x, tabs.y, third, Row - 3), tab == Tab.Tanks, " Tanks", () => SwitchTab(Tab.Tanks));
-        Toggle(new Rect(tabs.x + third + 4, tabs.y, third, Row - 3), tab == Tab.Mission, " Mission", () => SwitchTab(Tab.Mission));
-        Toggle(new Rect(tabs.x + 2 * (third + 4), tabs.y, third, Row - 3), tab == Tab.Cinema, " Cinematic setup", () => SwitchTab(Tab.Cinema));
-        panelsDrawn.Add(tabs);
-        if (tab == Tab.Mission)
-        {
-            if (MissionLimitsPanel()) RulesPanel();
-            else MissionPanels();
-            return;
-        }
-        if (tab == Tab.Cinema) { CinemaPanels(); return; }
-        // Names over the tanks, and the picked tank's path points numbered.
-        void Tag(Vector3 at, string text)
-        {
-            var s = view!.WorldToScreenPoint(at);
-            if (s.z > 0) GUI.Label(new Rect(s.x - 60, Screen.height - s.y - 10, 220, 22), text);
-        }
-        if (view != null)
-        {
-            foreach (var (unit, root) in markers)
-                Tag(root.transform.position + Vector3.up * 4, $"{unit.Id} {System.IO.Path.GetFileNameWithoutExtension(unit.Blueprint)}{(unit.Control == "player" ? " (you)" : "")}{(unit.Pick && unit.Team == 0 ? " (player picks)" : "")}");
-            if (selected != null)
-            {
-                // Each point numbered, with about when the tank gets there (its orders start 2 s in: Battle.StartOrders).
-                var path = selected.Path;
-                var from = Files.Vector(selected.Position);
-                float heading = selected.Yaw, when = 2;
-                for (int i = 0; i < path.Count; i++)
-                {
-                    var to = Files.Vector(path[i]);
-                    var takes = Travel.Seconds(selected.Blueprint, from, heading, to);
-                    when += takes ?? 0;
-                    Tag(to + Vector3.up * 2.5f, takes == null ? $"  {i + 1}" : $"  {i + 1}  ~{when:0} s");
-                    var way = to - from; way.y = 0;
-                    if (way.sqrMagnitude > 0.01f) heading = Travel.Heading(way);
-                    from = to;
-                }
-            }
-        }
+    }
 
-        var box = Panel(MainPanel);
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        GUI.Label(Line(0, w), $"{Short(BattleName, 25)} · {Short(map, 20)} · {file.Units.Count} tanks");
-        y += Row;
-        GUI.Label(Line(0, 60), "Name:");
-        Button(Line(60, w - 60), typing == "name" ? file.Name + "_" : (string.IsNullOrEmpty(file.Name) ? "(click to name this battle)" : file.Name), () => StartTyping("name", file.Name, v => file.Name = v));
-        y += Row;
-        GUI.Label(Line(0, 90), "Mode:");
-        Button(Line(90, w - 90), file.FreeForAll ? "Free for all: up to 8 tanks" : "Team battle: blue vs red", () =>
+    /// Across the top of every tab: the battle's name and map, the tabs, and what applies to the whole battle.
+    void TopBar()
+    {
+        var bar = new Rect(0, 0, Ui.W, Bar);
+        Ui.Fill(bar, Ui.Back, square: true, blocks: true);
+        Ui.Fill(new Rect(0, Bar - 1, Ui.W, 1), Ui.Edge, square: true);
+        Ui.Block(bar);
+        var r = bar.Inset(10, 8);
+        bool replay = file.Cinema?.Replay != null;
+        Ui.TextBox(r.TakeLeft(280), "battle name", file.Name, v => file.Name = v, replay ? "Name these replay edits" : "Name this battle",
+            tip: "Save writes the battle under this name (My Games\\Sprocket\\Battles)");
+        Ui.Label(r.TakeLeft(210), $"{Short(map, 22)} · {file.Units.Count} tanks", Ui.Small, Ui.Dim);
+        if (replay) Ui.Label(r.TakeLeft(180), "Replay editor", Ui.Heading, Ui.Amber, bold: true);
+        else Ui.Tabs(r.TakeLeft(360).Inset(0, -8), new[] { "Tanks", "Mission", "Cinematic" }, (int)tab, i => SwitchTab((Tab)i));
+        Ui.Button(r.TakeRight(84), "Leave", () => Leave(), Ui.Look.Quiet, tip: $"Back to the battle as it was. {Plugin.EditorKey} opens the editor again.");
+        Ui.Button(r.TakeRight(110), replay ? "Preview" : "Play", Play, Ui.Look.Primary,
+            tip: replay ? "Save, then watch the replay through your cameras (Enter)" : "Save, then play this battle (Enter)");
+        Ui.Button(r.TakeRight(84), "Save", Save, tip: "Save this battle (Ctrl+S)");
+        Ui.Button(r.TakeRight(84), "Open", LoadSaved, tip: replay ? "Open saved replay edits on this map (Ctrl+L)" : $"Open a battle saved on {map} (Ctrl+L)");
+        Ui.Button(r.TakeRight(96), "Top view", ToTopView, Ui.Look.Quiet, tip: "Look straight down on the tanks (T)");
+    }
+
+    /// One line along the bottom: what the mouse does now, and the camera.
+    void HintBar()
+    {
+        string hint = tab == Tab.Mission
+            ? missionTool == MissionTool.None ? "Click a zone, mine or obstacle to pick it, drag to move it · pick a tool to add one"
+                : missionTool == MissionTool.Erase ? "Click a zone, mine or obstacle to remove it · Esc puts the tool down"
+                : "Click the ground to place it · Esc puts the tool down"
+            : tool switch
+            {
+                Tool.Path => "Click the ground to add path points · drag a point to move it · Esc or Done finishes",
+                Tool.Target => "Click a tank to make it the target · Esc cancels",
+                _ => "Click the ground to place a tank (drag to aim it) · click a tank to pick it, drag to move · drag the arrow tip to turn · Q / E turn",
+            };
+        var strip = new Rect(0, Ui.H - 30, Ui.W, 30);
+        Ui.Fill(strip, new Color(0, 0, 0, 0.55f), square: true);
+        Ui.Label(strip.Inset(14, 0), hint, Ui.Small, Ui.Ink);
+        Ui.Label(strip.Inset(14, 0), "Right drag: look · Middle drag: pan · Wheel: zoom · W A S D, R / F: fly", Ui.Small, Ui.Dim, Ui.Right);
+    }
+
+    void TankPanels()
+    {
+        Tags();
+        AddTanksPanel();
+        if (selected != null) SelectedTankPanel(selected);
+    }
+
+    /// Names over the tanks, and the picked tank's path points numbered with about when it gets there.
+    void Tags()
+    {
+        if (view == null) return;
+        void Tag(Vector3 at, string text, bool strong)
         {
-            file.FreeForAll = !file.FreeForAll;
-            Say(file.FreeForAll ? "Free for all: every tank is an enemy, up to 8 tanks. Keep a tank in each spawn group; blue and red only group placement and player positions. Save keeps this mode."
-                : "Team battle: tanks on the same team are allies. Save keeps this mode.");
-            Rebuild();
-        });
-        y += Row;
-        GUI.Label(Line(0, 90), "Time of day:");
-        void ChangeTime(int direction)
-        {
-            file.TimeOfDay = BattleTimeOfDay.Next(file.TimeOfDay, direction);
-            Say($"Time of day: {file.TimeOfDay}. Save keeps this setting.");
+            var s = view.WorldToScreenPoint(at);
+            if (s.z <= 0) return;
+            var p = Ui.ToLogical(new Vector2(s.x, s.y));
+            float width = Ui.Width(text, Ui.Small) + 14;
+            var r = new Rect(p.x - width / 2, p.y - 11, width, 22);
+            Ui.Fill(r, new Color(0, 0, 0, strong ? 0.72f : 0.5f));
+            Ui.Label(r, text, Ui.Small, strong ? Ui.Ink : Ui.Dim, Ui.Center);
         }
-        Button(Line(90, 26), "<", () => ChangeTime(-1));
-        Button(Line(120, w - 150), file.TimeOfDay, () => ChangeTime(1));
-        Button(Line(w - 26, 26), ">", () => ChangeTime(1));
-        y += Row;
-        GUI.Label(Line(0, 90), "Next tank:");
-        Toggle(Line(90, 150), team == 0, file.FreeForAll ? " Blue spawn group" : " Team 1 (blue)", () => team = 0);
-        Toggle(Line(250, 150), team == 1, file.FreeForAll ? " Red spawn group" : " Team 2 (red)", () => team = 1);
-        y += Row;
-        if (allDesigns.Count == 0) GUI.Label(Line(0, w - 130), "No designs in My Games\\Sprocket\\Factions");
+        foreach (var (unit, root) in markers)
+            Tag(root.transform.position + Vector3.up * 4, $"{unit.Id} {System.IO.Path.GetFileNameWithoutExtension(unit.Blueprint)}"
+                + (unit.Control == "player" ? " (you)" : "") + (unit.Pick && unit.Team == 0 ? " (player picks)" : ""), unit == selected);
+        if (selected == null) return;
+        // Its orders start 2 s in (Battle.StartOrders).
+        var path = selected.Path;
+        var from = Files.Vector(selected.Position);
+        float heading = selected.Yaw, when = 2;
+        for (int i = 0; i < path.Count; i++)
+        {
+            var to = Files.Vector(path[i]);
+            var takes = Travel.Seconds(selected.Blueprint, from, heading, to);
+            when += takes ?? 0;
+            Tag(to + Vector3.up * 2.5f, takes == null ? $"{i + 1}" : $"{i + 1}  ~{when:0} s", true);
+            var way = to - from; way.y = 0;
+            if (way.sqrMagnitude > 0.01f) heading = Travel.Heading(way);
+            from = to;
+        }
+    }
+
+    /// The left panel: which team and design the next tank is, and the battle's own settings.
+    void AddTanksPanel()
+    {
+        var box = Ui.Panel(new Rect(12, Bar + 12, Side, Ui.H - Bar - 12 - 42));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Label(head, "Add tanks", Ui.Heading, bold: true);
+        Ui.Label(head, $"{file.Units.Count} placed", Ui.Small, Ui.Dim, Ui.Right);
+        bool ffa = file.FreeForAll;
+        Ui.Segments(r.TakeTop(Ui.Row), ffa ? new[] { "Blue group", "Red group" } : new[] { "Blue team", "Red team" }, team, t => team = t,
+            new[] { Ui.Blue, Ui.Red }, ffa ? "Free for all: everyone fights everyone; the groups only share spawn areas (keys 1 and 2)"
+                : "The team the next tank you place joins (keys 1 and 2)");
+        var battle = r.TakeBottom(26 + 3 * Ui.Row + 3 * Ui.Gap, Ui.Gap + 4);
+        if (allDesigns.Count == 0)
+            Ui.Label(r.TakeTop(70), "No designs yet. Save a tank in the game's vehicle designer (My Games\\Sprocket\\Factions), then open the editor again.",
+                Ui.Body, Ui.Dim, wrap: true);
         else
         {
-            // The faction: click its name (or >) for the next, < for the one before.
-            GUI.Label(Line(0, 58), "Faction:");
-            Button(Line(60, 26), "<", () => StepFaction(-1));
-            Button(Line(90, w - 250), $"{Short(faction, 22)} ({designs.Count})", () => StepFaction(1));
-            Button(Line(w - 156, 26), ">", () => StepFaction(1));
+            Ui.TextBox(r.TakeTop(Ui.Row), "design search", designSearch, v => { designSearch = v; ShowFaction(); }, "Search designs",
+                tip: "Shows designs whose name has this in it");
+            var filters = r.TakeTop(Ui.Row).Columns(2);
+            var factions = Factions();
+            Ui.Dropdown(filters[0], "faction", faction == "All" ? "All factions" : faction, factions.Select(f => f == "All" ? "All factions" : f).ToList(),
+                Array.IndexOf(factions, faction), i => { faction = factions[i]; ShowFaction(); }, "Show one faction's designs");
+            var eras = EraNames();
+            Ui.Dropdown(filters[1], "era", era == "All" ? "All eras" : era, eras.Select(e => e == "All" ? "All eras" : e).ToList(),
+                Array.IndexOf(eras, era), i => { era = eras[i]; ShowFaction(); }, "Show designs dated in one era");
+            if (designs.Count == 0) Ui.Label(r.TakeTop(44), "No designs match. Clear the search or choose All.", Ui.Body, Ui.Dim, wrap: true);
+            Ui.List(r, "designs", designs.Count, 30, (i, row) =>
+            {
+                int pick = i;
+                Ui.Item(row, designs[i].Name, designNotes.TryGetValue(designs[i].Path, out var note) ? note : null, i == design, () => design = pick,
+                    "The next tank you place is this design (Tab picks the next one)");
+            });
         }
-        Button(Line(w - 125, 60), "Up", () => listTop = Math.Max(0, listTop - ListRows));
-        Button(Line(w - 60, 60), "Down", () => listTop = Math.Min(Math.Max(0, designs.Count - ListRows), listTop + ListRows));
-        y += Row;
-        if (allDesigns.Count > 0)
-        {
-            GUI.Label(Line(0, 58), "Era:");
-            Button(Line(60, 26), "<", () => StepEra(-1));
-            Button(Line(90, w - 250), era, () => StepEra(1));
-            Button(Line(w - 156, 26), ">", () => StepEra(1));
-            if (designs.Count == 0) GUI.Label(Line(w - 125, 125), "  none here");
-        }
-        y += Row;
-        for (int i = listTop; i < Math.Min(designs.Count, listTop + ListRows); i++, y += Row)
-        {
-            int pick = i;
-            Button(Line(0, w), (i == design ? ">  " : "    ") + Short(designs[i].Name, 64), () => design = pick);
-        }
-        scrollers.Add((ListArea, by => listTop = Math.Clamp(listTop - by * 3, 0, Math.Max(0, designs.Count - ListRows))));
-        y = ListArea.y + ListArea.height;
-        float b = (w - 5 * 4) / 6;
-        Button(Line(0, b), "Top view", ToTopView);
-        Button(Line(b + 4, b), "Save", Save);
-        Button(Line(2 * (b + 4), b), "Load saved", LoadSaved);
-        Button(Line(3 * (b + 4), b), "Clear all", ClearAll);
-        Button(Line(4 * (b + 4), b), "Play", Play);
-        Button(Line(5 * (b + 4), b), "Leave", () => Leave());
-        y += Row;
-        GUI.Label(Line(0, w), "Left: place (drag to point it), pick, drag to move. Arrow tip: turn.");
-        y += Row;
-        GUI.Label(Line(0, w), "Right drag: look.  Middle drag: pan.  Wheel: zoom.  W A S D, R / F: fly.");
+        Ui.Fill(new Rect(battle.x, battle.y - 6, battle.width, 1), Ui.Edge, square: true);
+        Ui.Label(battle.TakeTop(26), "Battle", Ui.Body, Ui.Dim, bold: true);
+        var modes = new[] { "Team battle", "Free for all" };
+        var mode = battle.TakeTop(Ui.Row);
+        Ui.Label(mode.TakeLeft(96), "Mode", Ui.Body, Ui.Dim);
+        Ui.Dropdown(mode, "mode", modes[ffa ? 1 : 0], modes, ffa ? 1 : 0, i => SetFreeForAll(i == 1),
+            "Team battle: blue against red. Free for all: every tank for itself, up to 8 tanks.");
+        var time = battle.TakeTop(Ui.Row);
+        Ui.Label(time.TakeLeft(96), "Time of day", Ui.Body, Ui.Dim);
+        var times = BattleTimeOfDay.Names;
+        int now = Math.Max(0, times.ToList().FindIndex(t => string.Equals(t, file.TimeOfDay, StringComparison.OrdinalIgnoreCase)));
+        Ui.Dropdown(time, "time of day", times[now], times, now, i => { file.TimeOfDay = times[i]; Say($"Time of day: {times[i]}. Save keeps it."); },
+            "Map default keeps the map's own light");
+        Ui.Button(battle.TakeTop(Ui.Row), "Clear all tanks", ClearAll, Ui.Look.Danger, enabled: file.Units.Count > 0,
+            tip: "Remove every tank. Open brings back the last saved battle.");
+    }
 
-        var chosen = selected;
-        if (chosen == null) return;
-        box = Panel(SelectedPanel);
-        x = box.x + Pad; w = box.width - 2 * Pad; y = box.y + Pad;
-        GUI.Label(Line(0, w), $"Selected {chosen.Id}: {Short(System.IO.Path.GetFileNameWithoutExtension(chosen.Blueprint), 38)}");
-        y += Row;
-        GUI.Label(Line(0, w), $"{(file.FreeForAll ? "Group" : "Team")} {chosen.Team + 1}, facing {chosen.Yaw:0}°, {(chosen.Control == "player" ? "you drive it" : "the AI drives it")}");
-        y += Row;
-        float q = (w - 3 * 4) / 4;
-        Button(Line(0, q), "-15°", () => Turn(-15));
-        Button(Line(q + 4, q), "-1°", () => Turn(-1));
-        Button(Line(2 * (q + 4), q), "+1°", () => Turn(1));
-        Button(Line(3 * (q + 4), q), "+15°", () => Turn(15));
-        y += Row;
-        float h = (w - 4) / 2;
-        Button(Line(0, h), file.FreeForAll ? "Blue spawn group" : "Team 1 (blue)", () => { chosen.Team = 0; Rebuild(); });
-        Button(Line(h + 4, h), file.FreeForAll ? "Red spawn group" : "Team 2 (red)", () => { chosen.Team = 1; Rebuild(); });
-        y += Row;
-        if (designs.Count > 0) Button(Line(0, w), "Make it: " + Short(designs[design].Name, 42), () => { chosen.Blueprint = designs[design].Path; Rebuild(); });
-        y += Row;
-        float t = (w - 2 * 4) / 3;
-        Button(Line(0, t), chosen.Control == "player" ? "AI drives it" : "You drive it", Drive);
-        Button(Line(t + 4, t), "Remove", Remove);
-        Button(Line(2 * (t + 4), t), "Done", () => Select(null));
-        y += Row;
-        Toggle(Line(0, w), chosen.Reserve, " Reserve: off the map until a mission rule brings its team's reserves", () => { chosen.Reserve = !chosen.Reserve; Rebuild(); });
-        y += Row;
-        if (chosen.Team == 0)
-            Toggle(Line(0, w), chosen.Pick, " Player picks it: their own design here, at Play", () => { chosen.Pick = !chosen.Pick; Rebuild(); });
-        else GUI.Label(Line(0, w), "(Only Team 1's tanks can be picked by the player.)");
-        y += Row;
-        // What its AI may do with the guns (not when you drive it).
-        Toggle(Line(0, h), !chosen.NoTurret, " Turret turns", () => chosen.NoTurret = !chosen.NoTurret);
-        Toggle(Line(h + 4, h), !chosen.NoFire, " Shoots", () => chosen.NoFire = !chosen.NoFire);
-        y += Row;
-        Toggle(Line(0, w), chosen.ForceStopped, " Hold position (Force stop)", () => chosen.ForceStopped = !chosen.ForceStopped);
-        y += Row;
-        GUI.Label(Line(0, w), "No AI movement; it can still aim and fire.");
-        y += Row;
-        GUI.Label(Line(0, w), "A new move or attack command releases it.");
-        y += Row;
-        // Orders: the path it drives, then its main target.
-        GUI.Label(Line(0, 110), $"Path: {chosen.Path.Count} points");
-        Button(Line(110, 90), tool == Tool.Path ? "Done" : "Add points", StartPath);
-        Button(Line(204, 64), "Undo", () => { chosen.RemoveLastPoint(); DrawLines(); });
-        Button(Line(272, w - 272), "Clear", () => { chosen.ClearPath(); DrawLines(); });
-        y += Row;
-        GUI.Label(Line(0, 110), $"Target: {chosen.Attack?.Target ?? "none"}");
-        Button(Line(110, 158), tool == Tool.Target ? "Cancel" : "Pick target", StartTarget);
-        Button(Line(272, w - 272), "Clear", () => { chosen.SetTarget(null); DrawLines(); });
-        y += Row;
-        if (chosen.Attack is { } attack)
+    void SetFreeForAll(bool on)
+    {
+        if (file.FreeForAll == on) return;
+        file.FreeForAll = on;
+        Say(on ? "Free for all: every tank is an enemy, up to 8 tanks. Blue and red only group spawn areas and player positions."
+            : "Team battle: tanks on the same team are allies.");
+        Rebuild();
+    }
+
+    /// The right panel: the picked tank, its design, team, facing, who drives it, what its AI may do and its orders.
+    void SelectedTankPanel(BattleUnit chosen)
+    {
+        const float line = 28;
+        bool options = Ui.IsOpen("tank options"), orders = Ui.IsOpen("tank orders");
+        float height = 2 * Ui.Pad + 26 + 4 * (Ui.Row + Ui.Gap) + 2 * (line + Ui.Gap) + Ui.Row
+            + (options ? 4 * (line + Ui.Gap) : 0) + (orders ? 2 * (Ui.Row + Ui.Gap) + (chosen.Attack != null ? Ui.Row + Ui.Gap : 0) + 40 + Ui.Gap : 0) + Ui.Gap;
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, Bar + 12, Inspector, Math.Min(height, Ui.H - Bar - 12 - 42)));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Close(head.TakeRight(26, 0), () => Select(null), "Done: deselect it");
+        Ui.Label(head, $"{chosen.Id} · {System.IO.Path.GetFileNameWithoutExtension(chosen.Blueprint)}", Ui.Heading, bold: true);
+        var design2 = r.TakeTop(Ui.Row).Columns(2);
+        Ui.Button(design2[0], "Edit design", () => EditDesign(chosen),
+            tip: "Open this tank in the game's vehicle designer on this map. Save there to bring the change back here.");
+        bool other = designs.Count > 0 && designs[design].Path != chosen.Blueprint;
+        Ui.Button(design2[1], "Use list design", () => { chosen.Blueprint = designs[design].Path; Rebuild(); }, enabled: other,
+            tip: other ? $"Make it a {designs[design].Name}" : "Pick another design in the left list first");
+        bool ffa = file.FreeForAll;
+        var teamRow = r.TakeTop(Ui.Row);
+        Ui.Label(teamRow.TakeLeft(78), ffa ? "Group" : "Team", Ui.Body, Ui.Dim);
+        Ui.Segments(teamRow, ffa ? new[] { "Blue group", "Red group" } : new[] { "Blue", "Red" }, chosen.Team % 2,
+            t => { chosen.Team = t; Rebuild(); }, new[] { Ui.Blue, Ui.Red });
+        var facing = r.TakeTop(Ui.Row);
+        Ui.Label(facing.TakeLeft(78), "Facing", Ui.Body, Ui.Dim);
+        Ui.Button(facing.TakeLeft(52), "−15°", () => Turn(-15), tip: "Q (Shift+Q turns 1°)");
+        Ui.Button(facing.TakeRight(52), "+15°", () => Turn(15), tip: "E (Shift+E turns 1°)");
+        Ui.NumberBox(facing, "facing", chosen.Yaw, v => { chosen.Yaw = (v % 360 + 360) % 360; Place(chosen); }, 0, 360, "0",
+            "Compass heading, 0 to 359: drag the arrow tip on the map to turn it too", "°");
+        var driver = r.TakeTop(Ui.Row);
+        Ui.Label(driver.TakeLeft(78), "Driver", Ui.Body, Ui.Dim);
+        Ui.Segments(driver, new[] { "AI", "You" }, chosen.Control == "player" ? 1 : 0, i => { if ((i == 1) != (chosen.Control == "player")) Drive(); },
+            tip: "You: the battle starts with you in this tank (P)");
+        if (Ui.Section(r.TakeTop(line), "tank options", "What its AI may do"))
         {
-            GUI.Label(Line(0, 110), "Attacking:");
-            Toggle(Line(110, 110), attack.Engage != "fireOnTheMove", " Stops to fire", () => attack.Engage = "stopToFire");
-            Toggle(Line(224, w - 224), attack.Engage == "fireOnTheMove", " Fires moving", () => attack.Engage = "fireOnTheMove");
+            Ui.Check(r.TakeTop(line), chosen.Reserve, "Reserve", () => { chosen.Reserve = !chosen.Reserve; Rebuild(); },
+                "Off the map until a mission rule brings its team's reserves");
+            Ui.Check(r.TakeTop(line), chosen.Pick && chosen.Team == 0, "Player picks its design", () => { chosen.Pick = !chosen.Pick; Rebuild(); },
+                chosen.Team == 0 ? "At Play the player chooses their own design for this place" : "Only blue (Team 1) tanks can be player choices",
+                enabled: chosen.Team == 0);
+            var guns = r.TakeTop(line).Columns(2);
+            Ui.Check(guns[0], !chosen.NoTurret, "Turret turns", () => chosen.NoTurret = !chosen.NoTurret, "Off: its turret stays where it points");
+            Ui.Check(guns[1], !chosen.NoFire, "Shoots", () => chosen.NoFire = !chosen.NoFire, "Off: it never fires");
+            Ui.Check(r.TakeTop(line), chosen.ForceStopped, "Hold position", () => chosen.ForceStopped = !chosen.ForceStopped,
+                "No AI movement; it still aims and fires. A move or attack command releases it.");
         }
-        else GUI.Label(Line(0, w), chosen.ForceStopped ? "Held in place; move or attack to release it." : chosen.Path.Count == 0 ? "No path: holds position and fires at enemies." : "Without a target it fights whatever it meets.");
+        if (Ui.Section(r.TakeTop(line), "tank orders", "Orders"))
+        {
+            var path = r.TakeTop(Ui.Row);
+            Ui.Label(path.TakeLeft(96), chosen.Path.Count == 0 ? "No path" : $"Path: {chosen.Path.Count}", Ui.Body, Ui.Dim);
+            var pathButtons = path.Columns(3, 4);
+            Ui.Button(pathButtons[0], tool == Tool.Path ? "Done" : "Add points", StartPath, on: tool == Tool.Path,
+                tip: "Then click the ground to add points; drag a point to move it");
+            Ui.Button(pathButtons[1], "Undo", () => { chosen.RemoveLastPoint(); DrawLines(); }, enabled: chosen.Path.Count > 0, tip: "Remove the last point");
+            Ui.Button(pathButtons[2], "Clear", () => { chosen.ClearPath(); DrawLines(); }, Ui.Look.Danger, enabled: chosen.Path.Count > 0);
+            var target = r.TakeTop(Ui.Row);
+            Ui.Label(target.TakeLeft(96), chosen.Attack?.Target is { } id ? $"Target: {id}" : "No target", Ui.Body, Ui.Dim);
+            var targetButtons = target.Columns(2, 4);
+            Ui.Button(targetButtons[0], tool == Tool.Target ? "Cancel" : "Pick target", StartTarget, on: tool == Tool.Target,
+                tip: "Then click a tank of the other team: it goes for it once its path is done");
+            Ui.Button(targetButtons[1], "Clear", () => { chosen.SetTarget(null); DrawLines(); }, Ui.Look.Danger, enabled: chosen.Attack != null);
+            if (chosen.Attack is { } attack)
+                Ui.Segments(r.TakeTop(Ui.Row), new[] { "Stops to fire", "Fires moving" }, attack.Engage == "fireOnTheMove" ? 1 : 0,
+                    i => attack.Engage = i == 1 ? "fireOnTheMove" : "stopToFire", tip: "How it attacks its target");
+            Ui.Label(r.TakeTop(40), chosen.ForceStopped ? "Held in place until a move or attack command."
+                : chosen.Path.Count == 0 ? chosen.Attack == null ? "No path: it holds its ground and fires at enemies." : "No path: it goes for its target."
+                : chosen.Attack == null ? "It drives its path, then fights whatever it meets." : "It drives its path, then goes for its target.",
+                Ui.Small, Ui.Dim, wrap: true);
+        }
+        Ui.Button(r.TakeBottom(Ui.Row), "Remove tank", Remove, Ui.Look.Danger, tip: "Delete or Backspace");
+    }
+
+    /// The battles saved on this map, newest first, over everything else until one is picked or it's closed.
+    void SavedPanel()
+    {
+        var list = savedList!;
+        Ui.Shade();
+        float height = Math.Min(Ui.H - 160, 560);
+        var box = Ui.Panel(new Rect((Ui.W - 640) / 2f, (Ui.H - height) / 2f, 640, height));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(28);
+        Ui.Close(head.TakeRight(28, 0), () => savedList = null, "Close (Esc)");
+        Ui.Label(head, file.Cinema?.Replay != null ? $"Saved replay edits on {map}" : $"Battles saved on {map}", Ui.Heading, bold: true);
+        r.TakeTop(4);
+        Ui.List(r, "saved battles", list.Count, 34, (i, row) =>
+        {
+            var (b, when) = list[i];
+            int rules = b.Mission?.Rules.Count ?? 0;
+            string lineup = b.FreeForAll ? $"FFA, {b.Units.Count} tanks" : $"{b.Units.Count(u => u.Team == 0)} vs {b.Units.Count(u => u.Team == 1)}";
+            string extra = (rules > 0 ? $" · {rules} rules" : "") + (b.Cinema?.Cameras.Count > 0 ? " · cinematic" : "");
+            Ui.Item(row, b.Name, $"{lineup}{extra} · {when}", false, () => LoadBattle(b), "Open it (what's placed now is replaced)");
+        });
     }
 }

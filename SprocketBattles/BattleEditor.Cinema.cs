@@ -192,7 +192,7 @@ public sealed partial class BattleEditor
 
     void PreviewPanel()
     {
-        GUI.Box(new Rect(16, Screen.height - 46, 470, 30), $"Preview {previewAt:0.0} / {C.Length:0.0} s   ({Plugin.EditorKey}, Esc or click stops)");
+        Ui.Box(new Rect(16, Ui.H - 46, 470, 30), $"Preview {previewAt:0.0} / {C.Length:0.0} s   ({Plugin.EditorKey}, Esc or click stops)");
     }
 
     // ---------- the panels ----------
@@ -205,7 +205,7 @@ public sealed partial class BattleEditor
         var box = Panel(new Rect(16, 56, 480, 17 * Row + 2 * Pad));
         float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
         Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        GUI.Label(Line(0, w), c.Replay != null
+        Ui.Label(Line(0, w), c.Replay != null
             ? $"Replay: {c.Cameras.Count} cameras, {c.Cuts.Count} cuts, {c.Length:0.0} s"
             : $"Battle cinematic: {c.Cameras.Count} cameras, {c.Cuts.Count} cuts, {c.Length:0.0} s");
         y += Row;
@@ -230,7 +230,7 @@ public sealed partial class BattleEditor
         y += Row + 4;
 
         // Cameras (their keys are on the timeline below).
-        GUI.Label(Line(0, w - 210), "Cameras (click to pick):");
+        Ui.Label(Line(0, w - 210), "Cameras (click to pick):");
         Button(Line(w - 205, 100), "+ New", AddCinemaCamera);
         Button(Line(w - 100, 100), "Delete", () =>
         {
@@ -248,7 +248,7 @@ public sealed partial class BattleEditor
             Toggle(Line(0, w), i == cam, $" {t.Name}: {t.Keys.Count} keys{(t.Follow != null ? $", follows {t.Follow}" : "")}{(t.LookAt != null ? $", looks at {t.LookAt}" : "")}", () => { cam = pick; camKey = -1; Rebuild(); });
             y += Row;
         }
-        if (c.Cameras.Count > 4) { GUI.Label(Line(0, w), $"(and {c.Cameras.Count - 4} more on the timeline)"); y += Row; }
+        if (c.Cameras.Count > 4) { Ui.Label(Line(0, w), $"(and {c.Cameras.Count - 4} more on the timeline)"); y += Row; }
 
         // The picked camera.
         if (Cam is { } track)
@@ -281,7 +281,7 @@ public sealed partial class BattleEditor
             y += Row;
             Button(Line(0, q), "FOV -5", () => CameraFov(-5));
             Button(Line(q + 4, q), "FOV +5", () => CameraFov(5));
-            GUI.Label(Line(2 * (q + 4), q), $" {CameraFovValue:0}°");
+            Ui.Label(Line(2 * (q + 4), q), $" {CameraFovValue:0}°");
             Button(Line(3 * (q + 4), 2 * q + 4), $"Cut to it at {scrub:0.0} s", AddCut);
             y += Row;
             float quarter = (w - 12) / 4;
@@ -298,7 +298,7 @@ public sealed partial class BattleEditor
             Button(Line(4 * (sixth + 4), sixth), "Roll -5°", () => CameraRotate(0, 0, -5));
             Button(Line(5 * (sixth + 4), sixth), "Roll +5°", () => CameraRotate(0, 0, 5));
             y += Row;
-            GUI.Label(Line(0, w), "Drag: move. Shift-drag: height. Ctrl-drag: rotate.");
+            Ui.Label(Line(0, w), "Drag: move. Shift-drag: height. Ctrl-drag: rotate.");
             y += Row;
         }
 
@@ -309,7 +309,6 @@ public sealed partial class BattleEditor
             Toggle(Line(0, half), c.PlayOnStart, " Plays when the battle starts", () => c.PlayOnStart = !c.PlayOnStart);
             Button(Line(half + 4, half), $"Battle speed: {c.Speed:0.##}x", () => c.Speed = c.Speed >= 1 ? 0.25f : c.Speed * 2);
             y += Row;
-            FileButtons(Line, w);
         }
         else
         {
@@ -331,28 +330,28 @@ public sealed partial class BattleEditor
     void TankKeysPanel()
     {
         var unit = selected;
-        var box = Panel(new Rect(Screen.width - 16 - 400, CameraDetailsY, 400, (unit == null ? 3 : 14) * Row + 2 * Pad));
+        var box = Panel(new Rect(Ui.W - 16 - 400, CameraDetailsY, 400, (unit == null ? 3 : 14) * Row + 2 * Pad));
         float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
         Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
         if (unit == null)
         {
-            GUI.Label(Line(0, w), "Tank keys: click a tank on the map to pose it,");
+            Ui.Label(Line(0, w), "Tank keys: click a tank on the map to pose it,");
             y += Row;
-            GUI.Label(Line(0, w), "drive it and fire it at times (force control).");
+            Ui.Label(Line(0, w), "drive it and fire it at times (force control).");
             return;
         }
         var track = C.Tanks.FirstOrDefault(t => t.Unit == unit.Id);
-        GUI.Label(Line(0, w), $"Tank {unit.Id} keys: {track?.Keys.Count ?? 0}");
+        Ui.Label(Line(0, w), $"Tank {unit.Id} keys: {track?.Keys.Count ?? 0}");
         y += Row;
         Button(Line(0, w), $"Add key at {scrub:0.0} s", () => AddTankKey(unit));
         y += Row;
-        if (track == null || track.Keys.Count == 0) { GUI.Label(Line(0, w), "No keys: its AI does as it likes."); return; }
-        GUI.Label(Line(0, w), string.Join("  ", track.Keys.Select((k, i) => (i == tankKey ? "[" : "") + $"{k.Time:0.0}{(k.Fire ? "!" : "")}" + (i == tankKey ? "]" : ""))));
+        if (track == null || track.Keys.Count == 0) { Ui.Label(Line(0, w), "No keys: its AI does as it likes."); return; }
+        Ui.Label(Line(0, w), string.Join("  ", track.Keys.Select((k, i) => (i == tankKey ? "[" : "") + $"{k.Time:0.0}{(k.Fire ? "!" : "")}" + (i == tankKey ? "]" : ""))));
         y += Row;
         float q = (w - 3 * 4) / 4;
         Button(Line(0, q), "< key", () => tankKey = Math.Max(0, tankKey - 1));
         Button(Line(q + 4, q), "key >", () => tankKey = Math.Min(track.Keys.Count - 1, tankKey + 1));
-        if (tankKey < 0 || tankKey >= track.Keys.Count) { y += Row; GUI.Label(Line(0, w), "Pick a key (< key >) to change it."); return; }
+        if (tankKey < 0 || tankKey >= track.Keys.Count) { y += Row; Ui.Label(Line(0, w), "Pick a key (< key >) to change it."); return; }
         var key = track.Keys[tankKey];
         Button(Line(2 * (q + 4), q), "Time here", () => { key.Time = scrub; track.Keys.Sort((a, b) => a.Time.CompareTo(b.Time)); tankKey = track.Keys.IndexOf(key); });
         Button(Line(3 * (q + 4), q), "Delete", () => { track.Keys.Remove(key); tankKey = -1; Rebuild(); });
@@ -397,7 +396,7 @@ public sealed partial class BattleEditor
         }
         if (aimMode != "none")
         {
-            GUI.Label(Line(0, w), TurretTurn(unit, track, key));
+            Ui.Label(Line(0, w), TurretTurn(unit, track, key));
             y += Row;
         }
         // Drive: none (its AI), throttle and steering, or a point its AI drives to.
@@ -424,7 +423,7 @@ public sealed partial class BattleEditor
         {
             Button(Line(0, w), keyPick == KeyPick.DrivePoint ? "Click the map..." : "Pick where it drives on the map", () => keyPick = KeyPick.DrivePoint);
             y += Row;
-            GUI.Label(Line(0, w), Arrival(unit, track, key));
+            Ui.Label(Line(0, w), Arrival(unit, track, key));
             y += Row;
         }
         Toggle(Line(0, w), key.Fire, " Fire at this key", () => key.Fire = !key.Fire);

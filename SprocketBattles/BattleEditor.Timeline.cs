@@ -35,11 +35,11 @@ public sealed partial class BattleEditor
         var tanks = KeyedTanks();
         int rows = 1 + Math.Max(1, c.Cameras.Count) + tanks.Count + (c.Replay != null ? 1 : 0);
         float height = Ruler + rows * TrackHeight + 10;
-        var box = Panel(new Rect(16, Screen.height - 16 - height, Screen.width - 32, height));
+        var box = Panel(new Rect(16, Ui.H - 16 - height, Ui.W - 32, height));
         tlArea = box;
-        GUI.Box(box, ""); GUI.Box(box, ""); // see-through box style: darker drawn again, so the timeline reads over the map
+        Ui.Box(box, ""); Ui.Box(box, ""); // see-through box style: darker drawn again, so the timeline reads over the map
         tlX0 = box.x + Header + 8; tlX1 = box.xMax - 12;
-        scrollers.Add((box, by =>
+        Ui.Scroll(box, by =>
         {
             float focus = Mouse.current is { } m ? TimeAt(m.position.ReadValue().x) : tlStart + tlSpan / 2;
             if (Keyboard.current?.shiftKey.isPressed == true) tlStart = Math.Max(0, tlStart - by * tlSpan * 0.1f);
@@ -49,20 +49,20 @@ public sealed partial class BattleEditor
                 tlStart = Math.Max(0, focus - (focus - tlStart) * span / tlSpan);
                 tlSpan = span;
             }
-        }));
+        });
         float end = tlStart + tlSpan;
 
         // The ruler: a tick every step (1-2-5 so they're at least 60 pixels apart), the time on each.
         var ruler = new Rect(tlX0, box.y + 4, tlX1 - tlX0, Ruler - 4);
-        GUI.Box(ruler, "");
+        Ui.Box(ruler, "");
         float step = new[] { 0.1f, 0.2f, 0.5f, 1, 2, 5, 10, 20, 30, 60, 120 }.FirstOrDefault(s => s / tlSpan * (tlX1 - tlX0) >= 60, 300);
         for (float t = MathF.Ceiling(tlStart / step) * step; t <= end; t += step)
         {
             float x = XAt(t);
             GUI.Button(new Rect(x, ruler.yMax - 8, 2, 8), "");
-            GUI.Label(new Rect(x + 3, ruler.y, 60, 18), step < 1 ? $"{t:0.0}" : $"{t:0}");
+            Ui.Label(new Rect(x + 3, ruler.y, 60, 18), step < 1 ? $"{t:0.0}" : $"{t:0}");
         }
-        GUI.Label(new Rect(box.x + 8, box.y + 4, Header, 18), $"{scrub:0.0} s / {c.Length:0.0} s");
+        Ui.Label(new Rect(box.x + 8, box.y + 4, Header, 18), $"{scrub:0.0} s / {c.Length:0.0} s");
         tlHits.Add((ruler, () => Scrubbing()));
         // The end: the cinematic stops there (at its last key until the mark is dragged).
         if (c.Length >= tlStart && c.Length <= end)
@@ -80,7 +80,7 @@ public sealed partial class BattleEditor
         Button(new Rect(box.x + 8, y, Header - 34, TrackHeight - 3), "Cuts", () => { });
         Button(new Rect(box.x + Header - 22, y, 26, TrackHeight - 3), "+", AddCut);
         var track = Track(y);
-        GUI.Box(track, "");
+        Ui.Box(track, "");
         tlHits.Add((track, () => Scrubbing()));
         var cuts = c.Cuts.OrderBy(k => k.Time).ToList();
         float from = 0;
@@ -91,8 +91,8 @@ public sealed partial class BattleEditor
             float a = Math.Max(XAt(from), tlX0), b = Math.Min(XAt(to), tlX1);
             if (b - a > 4 && c.Cameras.Count > 0)
             {
-                GUI.Box(new Rect(a, y + 2, b - a, TrackHeight - 7), "");
-                GUI.Label(new Rect(a + 6, y + 1, b - a - 8, TrackHeight - 4), shown < c.Cameras.Count ? Short(c.Cameras[shown].Name, Math.Max(4, (int)((b - a) / 7))) : "?");
+                Ui.Box(new Rect(a, y + 2, b - a, TrackHeight - 7), "");
+                Ui.Label(new Rect(a + 6, y + 1, b - a - 8, TrackHeight - 4), shown < c.Cameras.Count ? Short(c.Cameras[shown].Name, Math.Max(4, (int)((b - a) / 7))) : "?");
             }
             if (i < cuts.Count)
             {
@@ -112,10 +112,10 @@ public sealed partial class BattleEditor
         // A track for each camera: its keys.
         if (c.Replay is { } replay)
         {
-            GUI.Label(new Rect(box.x + 8, y, Header - 12, TrackHeight - 3), "Recorded tanks");
-            var recorded = Track(y); GUI.Box(recorded, "");
+            Ui.Label(new Rect(box.x + 8, y, Header - 12, TrackHeight - 3), "Recorded tanks");
+            var recorded = Track(y); Ui.Box(recorded, "");
             float a = Math.Max(XAt(0), tlX0), b = Math.Min(XAt(replay.Duration), tlX1);
-            if (b > a) GUI.Box(new Rect(a, y + 3, b - a, TrackHeight - 7), "");
+            if (b > a) Ui.Box(new Rect(a, y + 3, b - a, TrackHeight - 7), "");
             tlHits.Add((recorded, () => Scrubbing())); y += TrackHeight;
         }
         for (int i = 0; i < c.Cameras.Count; i++)
@@ -125,7 +125,7 @@ public sealed partial class BattleEditor
             Toggle(new Rect(box.x + 8, y, Header - 34, TrackHeight - 3), index == this.cam, " " + Short(cam.Name, 18), () => { this.cam = index; camKey = -1; Rebuild(); });
             Button(new Rect(box.x + Header - 22, y, 26, TrackHeight - 3), "+", () => { this.cam = index; AddCamKey(); });
             track = Track(y);
-            GUI.Box(track, "");
+            Ui.Box(track, "");
             tlHits.Add((track, () => Scrubbing()));
             for (int k = 0; k < cam.Keys.Count; k++)
             {
@@ -145,7 +145,7 @@ public sealed partial class BattleEditor
         }
         if (c.Cameras.Count == 0)
         {
-            GUI.Label(new Rect(box.x + 8, y, Header + (tlX1 - tlX0), TrackHeight - 3), "No cameras yet: + New in the panel above, fly the view where you want it, then + on its track.");
+            Ui.Label(new Rect(box.x + 8, y, Header + (tlX1 - tlX0), TrackHeight - 3), "No cameras yet: + New in the panel above, fly the view where you want it, then + on its track.");
             y += TrackHeight;
         }
 
@@ -156,7 +156,7 @@ public sealed partial class BattleEditor
             Toggle(new Rect(box.x + 8, y, Header - 34, TrackHeight - 3), unit == selected, $" Tank {unit.Id}", () => { selected = unit; tankKey = -1; Rebuild(); });
             Button(new Rect(box.x + Header - 22, y, 26, TrackHeight - 3), "+", () => { selected = unit; AddTankKey(unit); });
             track = Track(y);
-            GUI.Box(track, "");
+            Ui.Box(track, "");
             tlHits.Add((track, () => Scrubbing()));
             // Each "drive to": a bar from its key to when the tank gets there (or the key that ends it first).
             if (tankTrack != null)
@@ -166,7 +166,7 @@ public sealed partial class BattleEditor
                     float a = Math.Max(XAt(drive.Min(p => p.Key.Time)), tlX0), b = Math.Min(XAt(Math.Min(at, drive.Key.Ends)), tlX1);
                     if (b - a < 2) continue;
                     GUI.Button(new Rect(a, y + TrackHeight - 9, b - a, 6), "");
-                    if (at <= drive.Key.Ends && XAt(at) < tlX1 - 70) GUI.Label(new Rect(XAt(at) + 3, y + 1, 90, TrackHeight - 4), $"there {at:0.0} s");
+                    if (at <= drive.Key.Ends && XAt(at) < tlX1 - 70) Ui.Label(new Rect(XAt(at) + 3, y + 1, 90, TrackHeight - 4), $"there {at:0.0} s");
                 }
             if (tankTrack != null)
                 for (int k = 0; k < tankTrack.Keys.Count; k++)
@@ -192,7 +192,7 @@ public sealed partial class BattleEditor
         if (c.Length >= tlStart && c.Length <= end)
         {
             var line = new Rect(XAt(c.Length) - 1, box.y + Ruler, 3, height - Ruler - 4);
-            GUI.Box(line, ""); GUI.Box(line, "");
+            Ui.Box(line, ""); Ui.Box(line, "");
         }
         if (Visible(scrub))
         {
@@ -218,7 +218,7 @@ public sealed partial class BattleEditor
     {
         if (mouse == null) return;
         var p = mouse.position.ReadValue();
-        var gui = new Vector2(p.x, Screen.height - p.y);
+        var gui = Ui.ToLogical(p);
         if (mouse.leftButton.wasPressedThisFrame && Inside(tlArea, gui))
         {
             tlDrag = null;
