@@ -437,6 +437,7 @@ internal static partial class MainMenu
             AddSpawnSettings(wanted, "gauntlet spawn", gauntletSpawns, RefreshGauntlet, ShowGauntlet);
             wanted.Add(("gauntlet start", hasSave ? "      Start new run" : "      Choose tank & start", StartGauntlet, ShowGauntlet, false));
         }
+        if (menuSection == MenuSection.Playing) AddCareerRows(wanted);
     }
 
     // ---------- quick battle ----------

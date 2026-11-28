@@ -59,6 +59,6 @@ public static class Eras
         return named.Success ? eras.FirstOrDefault(e => e.Name.Equals(named.Groups[1].Value, StringComparison.OrdinalIgnoreCase))?.Name : null;
     }
 
-    static DateTime? Date(string? s) =>
+    internal static DateTime? Date(string? s) =>
         DateTime.TryParseExact(s, "yyyy.MM.dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
 }

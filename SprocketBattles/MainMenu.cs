@@ -58,6 +58,7 @@ internal static partial class MainMenu
     static void CloseMenu()
     {
         actionsFor = -1; quickOpen = false; gauntletOpen = false; importOpen = false; factionPicker = null; typingKey = null; typingDone = null;
+        CloseCareer();
         CloseScreen();
         if (canvas != null) { canvas.SetActive(false); UnityEngine.Object.Destroy(canvas); }
         canvas = null;
@@ -171,7 +172,7 @@ internal static partial class MainMenu
     internal static void Update()
     {
         FinishClosingScreen();
-        if (!IsOpen || ScreenUpdate()) return;
+        if (CareerScreenUpdate() || !IsOpen || ScreenUpdate()) return;
         if (rebuild && FallbackRebuildReady()) { rebuild = false; Build(); }
         if (Keyboard.current is { } keys && keys.escapeKey.wasPressedThisFrame)
         {
@@ -239,8 +240,9 @@ internal static partial class MainMenu
             Btn(root, "+  NEW BATTLE", 470, 188, 230, 42, () => { choosingMap = true; maps = null; newName = ""; Build(); }, primary: choosingMap);
         else
         {
-            Btn(root, "Quick battle", 390, 188, 150, 42, () => ToggleFallbackMode(false), primary: quickOpen, size: 15);
-            Btn(root, "Gauntlet", 550, 188, 150, 42, () => ToggleFallbackMode(true), primary: gauntletOpen, size: 15);
+            Btn(root, "Quick battle", 390, 188, 100, 42, () => ToggleFallbackMode(false), primary: quickOpen, size: 15);
+            Btn(root, "Gauntlet", 495, 188, 100, 42, () => ToggleFallbackMode(true), primary: gauntletOpen, size: 15);
+            Btn(root, "Career", 600, 188, 100, 42, OpenCareer, size: 15);
         }
         listArea = Node("Battles", root, 60, 238, 640, Cards * 100);
         for (int i = top; i < Math.Min(battles.Count, top + Cards); i++) BattleCard(listArea, i, (i - top) * 100);
@@ -600,7 +602,7 @@ internal static partial class MainMenu
         return label;
     }
 
-    static void Click(GameObject o, Graphic graphic, Action act)
+    static void Click(GameObject o, Graphic graphic, Action act, List<UnityAction>? store = null)
     {
         var button = o.AddComponent<Button>();
         button.targetGraphic = graphic;
@@ -609,22 +611,24 @@ internal static partial class MainMenu
         colours.colorMultiplier = 1.2f;
         button.colors = colours;
         var callback = DelegateSupport.ConvertDelegate<UnityAction>(new Action(() => Guard.Run("Battle Editor menu", act)))!;
-        keep.Add(callback);
+        (store ?? keep).Add(callback);
         button.onClick.AddListener(callback);
     }
 
-    static void Btn(Transform parent, string text, float x, float y, float width, float height, Action act, bool primary = false, float size = 20)
+    static void Btn(Transform parent, string text, float x, float y, float width, float height, Action act, bool primary = false, float size = 20,
+        List<UnityAction>? store = null)
     {
         var rect = Node("Button " + text, parent, x, y, width, height);
         var image = rect.gameObject.AddComponent<Image>();
         image.color = primary ? Amber : ButtonColour;
-        Click(rect.gameObject, image, act);
+        Click(rect.gameObject, image, act, store);
         if (!primary) Fill(rect, 0, height - 3, width, 3, new Color(Amber.r, Amber.g, Amber.b, 0.6f));
         Text(rect, text, 0, 0, width, height, size, primary ? Dark : Ink, TextAlignmentOptions.Center, bold: true).characterSpacing = 4;
     }
 
     /// A text field (the game's own TextMeshPro input): `done` on Enter or leaving it (or on each change with keepOnChange).
-    static void TextInput(Transform parent, string text, float x, float y, float width, float height, Action<string> done, bool keepOnChange = false)
+    static void TextInput(Transform parent, string text, float x, float y, float width, float height, Action<string> done, bool keepOnChange = false,
+        List<UnityAction<string>>? store = null)
     {
         var rect = Node("Text input", parent, x, y, width, height);
         var background = rect.gameObject.AddComponent<Image>();
@@ -643,7 +647,7 @@ internal static partial class MainMenu
         field.SetTextWithoutNotify(text);
         Fill(rect, 0, height - 2, width, 2, Amber);
         var callback = DelegateSupport.ConvertDelegate<UnityAction<string>>(new Action<string>(v => Guard.Run("Battle Editor menu", () => done(v))))!;
-        keepText.Add(callback);
+        (store ?? keepText).Add(callback);
         if (keepOnChange) field.onValueChanged.AddListener(callback);
         else field.onEndEdit.AddListener(callback);
     }

@@ -46,7 +46,7 @@ internal static partial class MainMenu
         var rows = new List<(string Key, string Text, Action Click, Action Hover, bool Dim)>();
         int generation = fallbackUiGeneration;
         AddPlayingRows(rows);
-        rows.RemoveAll(r => r.Key == "quick" || r.Key == "gauntlet");
+        rows.RemoveAll(r => r.Key is "quick" or "gauntlet" or "career");
         var rect = Node("Mode settings", parent, 0, 122, 1100, 694);
         var scroll = rect.gameObject.AddComponent<ScrollRect>();
         fallbackSettingsScroll = scroll;
