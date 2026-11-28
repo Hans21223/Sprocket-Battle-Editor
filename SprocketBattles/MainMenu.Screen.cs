@@ -20,7 +20,9 @@ internal static partial class MainMenu
     /// Every frame (from the editor's screen pass): the menu, when it's open and Career isn't over it.
     internal static void Draw()
     {
-        if (!menuOpen || careerScreen != null) return;
+        DesignerDraw();
+        if (careerOpen) { CareerDraw(); return; }
+        if (!menuOpen) return;
         var all = new Rect(0, 0, Ui.W, Ui.H);
         Ui.Fill(all, new Color(0.055f, 0.06f, 0.055f, 0.985f), square: true, blocks: true);
         Ui.Block(all);

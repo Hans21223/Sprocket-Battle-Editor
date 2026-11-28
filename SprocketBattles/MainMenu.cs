@@ -31,7 +31,7 @@ internal static partial class MainMenu
         Ink = new(0.92f, 0.91f, 0.86f, 1), Dim = new(0.6f, 0.61f, 0.56f, 1), Dark = new(0.08f, 0.07f, 0.04f, 1),
         ButtonColour = new(0.17f, 0.175f, 0.14f, 1), Blue = new(0.3f, 0.5f, 0.95f, 1), Red = new(0.9f, 0.32f, 0.27f, 1);
 
-    internal static bool IsOpen => menuOpen || careerScreen != null;
+    internal static bool IsOpen => menuOpen || careerOpen;
 
     internal static void Open()
     {
