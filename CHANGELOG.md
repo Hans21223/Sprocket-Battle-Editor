@@ -1,3 +1,29 @@
+# Battle Editor 0.19.0 (not released yet)
+
+- New look for every screen: one UI kit with real colours, the game's font, text boxes, dropdowns, scrolling lists
+  and tooltips. The editor, command view, menu, Career and the designer bars all use it (the game strips IMGUI's
+  colours and images, so screens were plain grey boxes).
+- Editor: a top bar (name, tabs, Open, Save, Play), Add tanks (team, design search, faction and era dropdowns,
+  mode, time of day, fog) and the selected tank's panel. No Leave button: it closed the editor for good; F9 leaves
+  and comes back.
+- Edit design: the selected tank opens in the game's vehicle designer on the battle's map; the game's own Save
+  brings the change back as that tank's design.
+- Fog (None to Very Heavy) in the editor, applied live in the battle.
+- Mission: tools in a grid, the picked thing, a zone list, Player tank limits inside the panel, rules with
+  dropdowns. Cinematic: a real timeline, cameras with Follows / Looks at dropdowns, tank keys with aim and drive
+  dropdowns (the tab showed only an empty strip: its timeline used IMGUI calls that throw outside OnGUI).
+- Command view: a top bar, Orders panel and force control on the kit.
+- Menu: tabs for Battles, Quick battle, Gauntlet and Career; the picked battle with its map, settings and actions.
+- Replays record each tank part's pose and show the battle's own tanks, spawned again from their designs: every
+  part, decal and paint layer as the game draws them. Copied models were capped (big battles lost parts and paint)
+  and decals were never copied. Older recordings still play their copied models.
+- Career mode (work in progress since 0.18.2): a design company in its country's war, with research, contracts
+  and a world map.
+- Fix: Edit design and leaving a battle for the main menu found no scene controller on a custom map
+  ("The game's scene controller isn't ready"): it's now found through the game's scene manager.
+- In-game checks still to do: the version 4 replay posing, Edit design's round trip, typed text from the game's
+  text event, and the Career screen.
+
 # Battle Editor 0.18.2 + Map Framework 1.1.1 (Beta)
 
 Battle Editor 0.18.2:
