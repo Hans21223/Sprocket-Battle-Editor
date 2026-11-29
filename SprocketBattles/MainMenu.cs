@@ -352,7 +352,8 @@ internal static partial class MainMenu
     /// A map's picture from the game's own files (its custom battle splash), kept once loaded.
     static Sprite? Splash(string map, string? relative = null)
     {
-        if (splashes.TryGetValue(map, out var known)) return known;
+        // A known miss (null) stays one; a picture unloaded with a scene (a dead object, not null) is loaded again.
+        if (splashes.TryGetValue(map, out var known) && (known is null || known != null)) return known;
         Sprite? sprite = null;
         try
         {
@@ -362,7 +363,11 @@ internal static partial class MainMenu
             {
                 var texture = new Texture2D(2, 2);
                 if (ImageConversion.LoadImage(texture, File.ReadAllBytes(file)))
+                {
+                    texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
                     sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                    sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+                }
             }
         }
         catch (Exception ex) { Trace.Write($"menu: no picture for {map}: {ex.Message}"); }

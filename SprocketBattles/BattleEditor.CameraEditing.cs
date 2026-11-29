@@ -75,12 +75,12 @@ public sealed partial class BattleEditor
         : Cam is { } camera ? Cinema.CameraAt(camera, scrub, id => EditingAnchor(id, scrub))?.Fov ?? view?.fieldOfView ?? 60 : 60;
     const float PovWidth = Inspector - 2 * Ui.Pad;
     float CameraPovHeight => HasCameraPov ? 28 + Ui.Gap + PovWidth * Ui.H / Math.Max(1, Ui.W) + 2 * Ui.Pad : 0;
-    float CameraDetailsY => Bar + 12 + (HasCameraPov ? CameraPovHeight + 8 : 0);
+    float CameraDetailsY => rightTop + (HasCameraPov ? CameraPovHeight + 8 : 0);
 
     void CameraPovPanel()
     {
         if (!HasCameraPov) return;
-        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, Bar + 12, Inspector, CameraPovHeight));
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, rightTop, Inspector, CameraPovHeight));
         var r = box.Inset(Ui.Pad);
         var head = r.TakeTop(28);
         Ui.Button(head.TakeRight(96), "View here", () => ViewAt(scrub), tip: "Put the editor's view in this camera");

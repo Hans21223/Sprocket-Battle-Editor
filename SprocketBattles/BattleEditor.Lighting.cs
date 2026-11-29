@@ -9,7 +9,7 @@ public sealed partial class BattleEditor
         if (editing || mode != null && suspendedEditor.Matches(mode.GetInstanceID(), mode.gameObject.scene.handle))
             lighting = file;
         BattleLighting.Update(mode, lighting, view != null && view.enabled ? view : UnityEngine.Camera.main);
-        BattleLighting.Fog(mode, lighting);
+        BattleLighting.Fog(mode, lighting, editing);
     }
 
     public void OnDestroy() => BattleLighting.Restore();

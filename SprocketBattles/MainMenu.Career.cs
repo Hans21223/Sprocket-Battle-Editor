@@ -124,6 +124,7 @@ internal static partial class MainMenu
             {
                 careerCompany = careerHome = null;
                 careerTab = 1; careerPicked = -1; careerCache.Clear();
+                OpenCareer(); // career mode opens once its setup is done
             }
         }, Ui.Look.Primary);
         if (careerNote.Length > 0 || Career.Report.Length > 0)

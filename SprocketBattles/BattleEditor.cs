@@ -813,7 +813,7 @@ public sealed partial class BattleEditor : MonoBehaviour
     Hit? Pick(Ray ray)
     {
         foreach (var h in Physics.RaycastAll(ray, 5000).OrderBy(h => h.distance))
-            if (h.collider != null && pickable.TryGetValue(h.collider.gameObject.Pointer, out var hit)) return hit;
+            if (h.collider != null && pickable.TryGetValue(h.collider.gameObject.Pointer, out var hit) && !LockedAt(hit)) return hit;
         return null;
     }
 
@@ -836,7 +836,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         foreach (var (_, root) in markers) Drop(root);
         markers.Clear();
         pickable.Clear();
-        if (!ReplayMarkers()) foreach (var unit in file.Units) markers.Add((unit, Marker(unit)));
+        if (!ReplayMarkers()) foreach (var unit in file.Units) if (!Hidden(unit)) markers.Add((unit, Marker(unit)));
         if (file.Cinema?.Replay == null) DrawLines();
         else { foreach (var o in lines) Drop(o); lines.Clear(); }
         ClearMarks();
@@ -917,6 +917,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         foreach (var key in pickable.Where(p => p.Value.Part == Part.Point).Select(p => p.Key).ToList()) pickable.Remove(key);
         foreach (var unit in file.Units)
         {
+            if (Hidden(unit)) continue;
             bool picked = unit == selected;
             var colour = Color.Lerp(TeamColours[unit.Team % 2], picked ? Color.white : Color.black, picked ? 0.35f : 0.25f);
             var from = Files.Vector(unit.Position);
@@ -1069,6 +1070,8 @@ public sealed partial class BattleEditor : MonoBehaviour
         TopBar();
         if (savedList != null) { SavedPanel(); return; }
         if (replayList != null) { ReplayListPanel(); return; }
+        HierarchyPanel(tab == Tab.Cinema || file.Cinema?.Replay != null ? Ui.H * 0.3f
+            : tab == Tab.Tanks && selected != null ? Ui.H * 0.34f : Ui.H - Bar - 54);
         if (file.Cinema?.Replay != null) { CinemaPanels(); return; }
         switch (tab)
         {
@@ -1238,7 +1241,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         bool options = Ui.IsOpen("tank options"), orders = Ui.IsOpen("tank orders");
         float height = 2 * Ui.Pad + 26 + 4 * (Ui.Row + Ui.Gap) + 2 * (line + Ui.Gap) + Ui.Row
             + (options ? 4 * (line + Ui.Gap) : 0) + (orders ? 2 * (Ui.Row + Ui.Gap) + (chosen.Attack != null ? Ui.Row + Ui.Gap : 0) + 40 + Ui.Gap : 0) + Ui.Gap;
-        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, Bar + 12, Inspector, Math.Min(height, Ui.H - Bar - 12 - 42)));
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, rightTop, Inspector, Math.Min(height, Ui.H - rightTop - 42)));
         var r = box.Inset(Ui.Pad);
         var head = r.TakeTop(26);
         Ui.Close(head.TakeRight(26, 0), () => Select(null), "Done: deselect it");

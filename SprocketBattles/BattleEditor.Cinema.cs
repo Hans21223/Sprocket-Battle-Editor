@@ -328,7 +328,7 @@ public sealed partial class BattleEditor
         float height = 2 * Ui.Pad + 32 + 2 * line + (key == null ? 46 : 3 * line
             + (aimMode == "angles" ? 2 * line : aimMode is "point" or "tank" or "shoot" ? line : 0) + (aimMode != "none" ? 32 : 0)
             + (driveMode == "manual" ? 2 * line : driveMode == "to" ? line + 32 : 0) + 34);
-        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, Bar + 12, Inspector, height));
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, rightTop, Inspector, height));
         var r = box.Inset(Ui.Pad);
         var head = r.TakeTop(26);
         Ui.Close(head.TakeRight(26, 0), () => { selected = null; tankKey = -1; Rebuild(); }, "Done with this tank");

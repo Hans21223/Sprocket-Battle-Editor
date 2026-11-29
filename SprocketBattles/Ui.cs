@@ -18,10 +18,12 @@ internal static class Ui
     // ---------- the look ----------
     // Near-black olive panels like the game's own, one amber accent (the Battle Editor menu's), team colours only for
     // teams, red only for what removes something.
-    internal static readonly Color Back = new(0.075f, 0.08f, 0.075f, 0.96f), Raised = new(0.155f, 0.16f, 0.15f, 1),
-        Hover = new(0.215f, 0.22f, 0.205f, 1), Pressed = new(0.11f, 0.115f, 0.105f, 1), Edge = new(1, 1, 1, 0.08f),
-        Field = new(0.045f, 0.05f, 0.045f, 1), Ink = new(0.93f, 0.92f, 0.88f, 1), Dim = new(0.64f, 0.64f, 0.6f, 1),
-        Faint = new(0.44f, 0.44f, 0.41f, 1), Amber = new(0.96f, 0.68f, 0.22f, 1), OnAmber = new(0.1f, 0.07f, 0.02f, 1),
+    // The base game's own: near-black see-through panels, white text, grey hatched value bars, and the orange of its
+    // small labels ("PLAYER", "Budget") as the one accent. Team colours only for teams, red only for removing.
+    internal static readonly Color Back = new(0.02f, 0.022f, 0.021f, 0.9f), Raised = new(0.12f, 0.122f, 0.12f, 0.96f),
+        Hover = new(0.2f, 0.202f, 0.198f, 1), Pressed = new(0.07f, 0.072f, 0.07f, 1), Edge = new(1, 1, 1, 0.1f),
+        Field = new(0.2f, 0.2f, 0.2f, 0.92f), Ink = new(0.95f, 0.95f, 0.93f, 1), Dim = new(0.62f, 0.62f, 0.6f, 1),
+        Faint = new(0.42f, 0.42f, 0.4f, 1), Amber = new(0.93f, 0.62f, 0.3f, 1), OnAmber = new(0.1f, 0.07f, 0.02f, 1),
         Danger = new(0.86f, 0.34f, 0.28f, 1), Blue = new(0.36f, 0.55f, 0.96f, 1), Red = new(0.9f, 0.36f, 0.3f, 1),
         Scrim = new(0, 0, 0, 0.5f), Clear = new(0, 0, 0, 0);
     internal const float Row = 30, Gap = 6, Pad = 12, Body = 15, Small = 13, Heading = 17, Big = 26;
@@ -40,7 +42,7 @@ internal static class Ui
     static GameObject? root;
     static CanvasScaler? scaler;
     static TMP_FontAsset? font;
-    static Sprite? round, ring, chevronDown, chevronRight, tick, cross;
+    static Sprite? round, ring, chevronDown, chevronRight, tick, cross, hatch, arrowLeft, arrowRight, eye, padlock;
     static TextMeshProUGUI? measure;
     static Il2CppSystem.Action<char>? textInput;
     static readonly Queue<char> chars = new();
@@ -49,7 +51,7 @@ internal static class Ui
     sealed class Txt
     {
         internal RectTransform R = null!; internal TextMeshProUGUI T = null!; internal bool On;
-        internal string S = ""; internal float Size; internal Color C; internal TextAlignmentOptions A; internal bool Bold, Wrap;
+        internal string S = ""; internal float Size, Spacing; internal Color C; internal TextAlignmentOptions A; internal bool Bold, Wrap;
     }
     sealed class Pic { internal RectTransform R = null!; internal RawImage I = null!; internal bool On; }
     static readonly List<Piece> boxes = new();
@@ -70,8 +72,15 @@ internal static class Ui
         scaler = root.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ConstantPixelSize;
         root.AddComponent<GraphicRaycaster>(); // panels keep the game's own menu under them from being clicked
-        round = Shape(16, 6, (x, y) => 0.5f - RoundedBox(x, y, 16, 4));
-        ring = Shape(16, 6, (x, y) => 0.5f - Math.Abs(RoundedBox(x, y, 16, 4) + 0.75f) + 0.25f);
+        round = Shape(16, 6, (x, y) => 0.5f - RoundedBox(x, y, 16, 1)); // the game's corners are square
+        ring = Shape(16, 6, (x, y) => 0.5f - Math.Abs(RoundedBox(x, y, 16, 1) + 0.75f) + 0.25f);
+        hatch = Shape(8, 0, (x, y) => Math.Abs(((x + y) % 8) - 4) < 0.9f ? 1 : 0, repeat: true);
+        arrowLeft = Shape(24, 0, (x, y) => Math.Min(Math.Min(x - 7, 17 - x), Math.Min(y - 12 + (x - 7) * 0.5f, 12 + (x - 7) * 0.5f - y)) + 0.5f);
+        eye = Shape(24, 0, (x, y) => Math.Max(1.1f - Math.Abs((MathF.Sqrt((x - 12) * (x - 12) / 81f + (y - 12) * (y - 12) / 30f) - 1) * 5.5f),
+            3.1f - MathF.Sqrt((x - 12) * (x - 12) + (y - 12) * (y - 12))));
+        padlock = Shape(24, 0, (x, y) => Math.Max(Math.Min(Math.Min(x - 5.5f, 18.5f - x), Math.Min(y - 10.5f, 20.5f - y)) + 0.5f,
+            y > 11 ? 0 : 1 - Math.Abs(MathF.Sqrt((x - 12) * (x - 12) + (y - 11) * (y - 11)) - 4.5f) / 1.1f));
+        arrowRight = Shape(24, 0, (x, y) => Math.Min(Math.Min(x - 7, 17 - x), Math.Min(y - 12 + (17 - x) * 0.5f, 12 + (17 - x) * 0.5f - y)) + 0.5f);
         chevronDown = Shape(24, 0, (x, y) => 1.2f - Math.Min(Segment(x, y, 6, 9, 12, 15), Segment(x, y, 12, 15, 18, 9)));
         chevronRight = Shape(24, 0, (x, y) => 1.2f - Math.Min(Segment(x, y, 9, 6, 15, 12), Segment(x, y, 15, 12, 9, 18)));
         tick = Shape(24, 0, (x, y) => 1.4f - Math.Min(Segment(x, y, 5, 12.5f, 10, 17.5f), Segment(x, y, 10, 17.5f, 19.5f, 6.5f)));
@@ -92,7 +101,7 @@ internal static class Ui
 
     /// A white shape, `size` texels square, for the pieces to tint: coverage from `alpha` (signed distance style),
     /// with `border` texels kept unstretched at each edge.
-    static Sprite Shape(int size, float border, Func<float, float, float> alpha)
+    static Sprite Shape(int size, float border, Func<float, float, float> alpha, bool repeat = false)
     {
         var bytes = new byte[size * size * 4];
         for (int y = 0; y < size; y++)
@@ -102,7 +111,7 @@ internal static class Ui
                 bytes[i] = bytes[i + 1] = bytes[i + 2] = 255;
                 bytes[i + 3] = (byte)(Math.Clamp(alpha(x + 0.5f, size - y - 0.5f), 0, 1) * 255);
             }
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = repeat ? TextureWrapMode.Repeat : TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
         texture.LoadRawTextureData(new Il2CppStructArray<byte>(bytes));
         texture.Apply(false);
         texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
@@ -247,7 +256,7 @@ internal static class Ui
         if (b.S != s)
         {
             b.S = s; b.I.sprite = s;
-            b.I.type = s == round || s == ring ? Image.Type.Sliced : Image.Type.Simple;
+            b.I.type = s == round || s == ring ? Image.Type.Sliced : s == hatch ? Image.Type.Tiled : Image.Type.Simple;
         }
         if (b.C != c) { b.C = c; b.I.color = c; }
         if (b.Blocks != blocks) { b.Blocks = blocks; b.I.raycastTarget = blocks; }
@@ -266,7 +275,7 @@ internal static class Ui
 
     /// Text in `a`: one line cut short with "..." unless `wrap`.
     internal static void Label(Rect a, string? text, float size = Body, Color? colour = null, TextAlignmentOptions align = Left,
-        bool bold = false, bool wrap = false)
+        bool bold = false, bool wrap = false, float spacing = 0)
     {
         if (string.IsNullOrEmpty(text)) return;
         var t = nText < texts.Count ? texts[nText] : NewText();
@@ -280,6 +289,7 @@ internal static class Ui
         if (t.A != align) { t.A = align; t.T.alignment = align; }
         if (t.Bold != bold) { t.Bold = bold; t.T.fontStyle = bold ? FontStyles.Bold : FontStyles.Normal; }
         if (t.Wrap != wrap) { t.Wrap = wrap; t.T.enableWordWrapping = wrap; }
+        if (t.Spacing != spacing) { t.Spacing = spacing; t.T.characterSpacing = spacing; }
     }
 
     static Txt NewText()
@@ -365,37 +375,91 @@ internal static class Ui
 
     internal static void Scroll(Rect a, Action<int> by) => scrolls.Add((a, by));
 
-    /// A button. Primary is amber (the screen's main action), Danger removes something, Quiet has no background until
-    /// the mouse is on it. A disabled button shows faint and does nothing; `tip` explains it either way.
+    /// The game's mark for what's picked: a short corner at each of the four corners of `a`.
+    internal static void Brackets(Rect a, Color colour, float length = 8, float thickness = 2)
+    {
+        foreach (var (x, y, sx, sy) in new[] { (a.x, a.y, 1, 1), (a.xMax, a.y, -1, 1), (a.x, a.yMax, 1, -1), (a.xMax, a.yMax, -1, -1) })
+        {
+            Fill(new Rect(sx > 0 ? x : x - length, sy > 0 ? y : y - thickness, length, thickness), colour, square: true);
+            Fill(new Rect(sx > 0 ? x : x - thickness, sy > 0 ? y : y - length, thickness, length), colour, square: true);
+        }
+    }
+
+    /// A small orange capital caption over what follows (the game's "PLAYER", "Budget").
+    internal static void Caption(Rect a, string text, TextAlignmentOptions align = Left) =>
+        Label(a, text.ToUpperInvariant(), Small, Amber, align, bold: true, spacing: 4);
+
+    /// A page title as the game's Scenarios screen has: large capitals over a thin line.
+    internal static void Title(Rect a, string text)
+    {
+        Label(new Rect(a.x, a.y, a.width, a.height - 6), text.ToUpperInvariant(), Big + 8, Ink, spacing: 2);
+        Fill(new Rect(a.x, a.yMax - 2, a.width, 1), new Color(1, 1, 1, 0.35f), square: true);
+    }
+
+    /// A grey hatched bar, the game's value field.
+    internal static void Hatched(Rect a, bool hot = false, bool blocks = true)
+    {
+        Fill(a, hot ? Color.Lerp(Field, Color.white, 0.08f) : Field, square: true, blocks: blocks);
+        Fill(a, new Color(1, 1, 1, 0.05f), sprite: hatch);
+    }
+
+    /// A button. Primary is the screen's main action (orange, bracketed), Danger removes something, Quiet has no
+    /// background until the mouse is on it. A disabled button shows faint and does nothing; `tip` explains it either way.
     internal static void Button(Rect a, string text, Action? act, Look look = Look.Normal, bool enabled = true, string? tip = null,
         float size = Body, bool on = false)
     {
         enabled &= act != null;
         bool hot = enabled && Hot(a), down = hot && Held;
-        Color back, ink;
-        switch (look)
-        {
-            case Look.Primary:
-                back = !enabled ? Raised : down ? Color.Lerp(Amber, Color.black, 0.15f) : hot ? Color.Lerp(Amber, Color.white, 0.12f) : Amber;
-                ink = enabled ? OnAmber : Faint; break;
-            case Look.Danger:
-                back = down ? Pressed : hot ? new Color(Danger.r, Danger.g, Danger.b, 0.28f) : Raised;
-                ink = enabled ? Danger : Faint; break;
-            case Look.Quiet:
-                back = on ? Raised : down ? Pressed : hot ? Hover : Clear;
-                ink = !enabled ? Faint : hot || on ? Ink : Dim; break;
-            default:
-                back = down ? Pressed : hot ? Hover : on ? Hover : Raised;
-                ink = enabled ? Ink : Faint; break;
-        }
-        Fill(a, back, blocks: true);
-        if (on && look != Look.Primary) Fill(new Rect(a.x + 2, a.yMax - 3, a.width - 4, 2), Amber, square: true);
-        Label(a.Inset(8, 0), text, size, ink, Center, bold: look == Look.Primary);
+        Color back = look == Look.Quiet && !on && !hot ? Clear : down ? Pressed : hot || on ? Hover : Raised;
+        Color ink = !enabled ? Faint : look == Look.Primary ? Amber : look == Look.Danger ? Danger : look == Look.Quiet && !hot && !on ? Dim : Ink;
+        Fill(a, back, square: true, blocks: true);
+        if (look == Look.Primary && enabled) Brackets(a, Amber, 6, 2);
+        else if (on) Brackets(a, Ink, 6, 1);
+        Label(a.Inset(8, 0), look == Look.Primary ? text.ToUpperInvariant() : text, size, ink, Center, bold: look == Look.Primary,
+            spacing: look == Look.Primary ? 2 : 0);
         if (enabled) clicks.Add((a, act!));
         Tip(a, tip);
     }
 
-    /// A row of tabs: the picked one underlined in amber.
+    /// The game's back button: a dark square with its left arrow.
+    internal static void BackButton(Rect a, Action act, string tip)
+    {
+        bool hot = Hot(a);
+        Fill(a, hot ? Hover : Raised, square: true, blocks: true);
+        Icon(new Rect(a.x + (a.width - 16) / 2, a.y + (a.height - 16) / 2, 16, 16), arrowLeft, hot ? Ink : Color.Lerp(Ink, Dim, 0.2f));
+        clicks.Add((a, act));
+        Tip(a, tip);
+    }
+
+    /// An objective's tick or a fail condition's cross, as the game's Scenarios screen marks them.
+    internal static void Mark(Rect a, bool good) =>
+        Icon(new Rect(a.x, a.y + (a.height - 16) / 2, 16, 16), good ? tick : cross, good ? Ink : Danger);
+
+    internal enum Glyph { Eye, Lock }
+
+    /// Unity's hierarchy toggles: the eye (shown in the editor, `on`) and the lock (`on`: clicks on the map skip it).
+    internal static void IconToggle(Rect a, Glyph glyph, bool on, Action flip, string tip)
+    {
+        bool hot = Hot(a);
+        Fill(a, hot ? new Color(1, 1, 1, 0.07f) : Clear, square: true, blocks: true);
+        var colour = glyph == Glyph.Eye ? on ? (hot ? Ink : Dim) : new Color(1, 1, 1, hot ? 0.45f : 0.18f)
+            : on ? Amber : new Color(1, 1, 1, hot ? 0.45f : 0.12f);
+        Icon(new Rect(a.x + (a.width - 16) / 2, a.y + (a.height - 16) / 2, 16, 16), glyph == Glyph.Eye ? eye : padlock, colour);
+        clicks.Add((a, flip));
+        Tip(a, tip);
+    }
+
+    /// An icon button (the game's arrows).
+    static void IconButton(Rect a, Sprite? icon, Action? act, bool enabled = true)
+    {
+        enabled &= act != null;
+        bool hot = enabled && Hot(a);
+        Fill(a, Clear, blocks: true);
+        Icon(new Rect(a.x + (a.width - 16) / 2, a.y + (a.height - 16) / 2, 16, 16), icon, !enabled ? Faint : hot ? Ink : Dim);
+        if (enabled) clicks.Add((a, act!));
+    }
+
+    /// A row of tabs: the picked one bracketed, as the game marks the picked side.
     internal static void Tabs(Rect a, IReadOnlyList<string> names, int picked, Action<int> pick)
     {
         var cells = a.Columns(names.Count, 2);
@@ -403,29 +467,27 @@ internal static class Ui
         {
             int index = i;
             bool hot = Hot(cells[i]), on = i == picked;
-            if (hot && !on) Fill(cells[i], Hover, blocks: true);
-            else Fill(cells[i], Clear, blocks: true);
-            Label(cells[i], names[i], Heading - 1, on ? Ink : hot ? Ink : Dim, Center, bold: on);
-            if (on) Fill(new Rect(cells[i].x + 6, cells[i].yMax - 3, cells[i].width - 12, 3), Amber, square: true);
+            Fill(cells[i], Clear, blocks: true);
+            Label(cells[i], names[i].ToUpperInvariant(), Body, on ? Ink : hot ? Ink : Dim, Center, bold: on, spacing: 2);
+            if (on) Brackets(cells[i].Inset(8, 8), Amber, 7, 1.5f);
             if (!on) clicks.Add((cells[i], () => pick(index)));
         }
         blockers.Add(a);
     }
 
-    /// Two or more choices side by side, one picked (a team, a mode). `colours` tints the picked one.
+    /// Two or more choices side by side, one picked (a team, a mode): the picked one bracketed in its colour.
     internal static void Segments(Rect a, IReadOnlyList<string> names, int picked, Action<int> pick, IReadOnlyList<Color>? colours = null,
         string? tip = null)
     {
-        Fill(a, Field, blocks: true);
-        var cells = a.Inset(2).Columns(names.Count, 2);
+        Fill(a, new Color(0, 0, 0, 0.25f), square: true, blocks: true);
+        var cells = a.Columns(names.Count, 4);
         for (int i = 0; i < names.Count; i++)
         {
             int index = i;
             bool on = i == picked, hot = Hot(cells[i]);
             var accent = colours != null && i < colours.Count ? colours[i] : Amber;
-            if (on) Fill(cells[i], Raised);
-            else if (hot) Fill(cells[i], Pressed);
-            if (on) Fill(new Rect(cells[i].x + 6, cells[i].yMax - 3, cells[i].width - 12, 2), accent, square: true);
+            if (hot && !on) Fill(cells[i], new Color(1, 1, 1, 0.05f), square: true);
+            if (on) Brackets(cells[i].Inset(2), accent, 7, 2);
             Label(cells[i].Inset(4, 0), names[i], Body, on ? Ink : hot ? Ink : Dim, Center, bold: on);
             if (!on) clicks.Add((cells[i], () => pick(index)));
         }
@@ -446,13 +508,13 @@ internal static class Ui
         Tip(a, tip);
     }
 
-    /// A value with - and + on its ends (a count, a time).
+    /// A value with the game's arrows on its ends (a count, a time): the left one less, the right one more.
     internal static void Stepper(Rect a, string text, Action? minus, Action? plus, string? tip = null)
     {
-        Fill(a, Field, blocks: true);
         var r = a;
-        Button(r.TakeLeft(Row - 4, 0).Inset(2), "-", minus, Look.Quiet);
-        Button(r.TakeRight(Row - 4, 0).Inset(2), "+", plus, Look.Quiet);
+        IconButton(r.TakeLeft(22, 2), arrowLeft, minus);
+        IconButton(r.TakeRight(22, 2), arrowRight, plus);
+        Hatched(r);
         Label(r, text, Body, Ink, Center);
         Tip(a, tip);
     }
@@ -476,8 +538,8 @@ internal static class Ui
         bool open = folds.TryGetValue(id, out bool known) ? known : startOpen;
         bool hot = Hot(a);
         Fill(a, hot ? new Color(1, 1, 1, 0.04f) : Clear, blocks: true);
-        Icon(new Rect(a.x, a.y + (a.height - 18) / 2, 18, 18), open ? chevronDown : chevronRight, hot ? Ink : Dim);
-        Label(new Rect(a.x + 22, a.y, a.width - 22, a.height), title, Body, hot ? Ink : Color.Lerp(Ink, Dim, 0.15f), bold: true);
+        Icon(new Rect(a.x, a.y + (a.height - 18) / 2, 18, 18), open ? chevronDown : chevronRight, hot ? Ink : Amber);
+        Label(new Rect(a.x + 22, a.y, a.width - 22, a.height), title.ToUpperInvariant(), Small, hot ? Ink : Amber, bold: true, spacing: 3);
         if (note != null) Label(new Rect(a.x + 22, a.y, a.width - 22, a.height), note, Small, Dim, Right);
         Fill(new Rect(a.x, a.yMax - 1, a.width, 1), Edge, square: true);
         clicks.Add((a, () => folds[id] = !open));
@@ -526,8 +588,8 @@ internal static class Ui
     internal static void Item(Rect a, string text, string? note, bool on, Action? act, string? tip = null, Color? mark = null)
     {
         bool hot = act != null && Hot(a);
-        Fill(a, on ? Raised : hot ? new Color(1, 1, 1, 0.05f) : Clear, blocks: true);
-        if (on || mark != null) Fill(new Rect(a.x, a.y + 5, 3, a.height - 10), mark ?? Amber, square: true);
+        Fill(a, on ? new Color(1, 1, 1, 0.07f) : hot ? new Color(1, 1, 1, 0.04f) : Clear, square: true, blocks: true);
+        if (on || mark != null) Fill(new Rect(a.x, a.y + 6, 2, a.height - 12), mark ?? Amber, square: true);
         float noteWidth = string.IsNullOrEmpty(note) ? 0 : Math.Min(a.width * 0.45f, Width(note!, Small) + 8);
         Label(new Rect(a.x + 10, a.y, a.width - 18 - noteWidth, a.height), text, Body, on || hot ? Ink : Color.Lerp(Ink, Dim, 0.15f), bold: on);
         if (noteWidth > 0) Label(new Rect(a.xMax - noteWidth - 6, a.y, noteWidth, a.height), note, Small, Dim, Right);
@@ -556,11 +618,15 @@ internal static class Ui
     internal static void Dropdown(Rect a, string id, string text, IReadOnlyList<string> items, int picked, Action<int> pick,
         string? tip = null, bool enabled = true)
     {
-        bool open = dropOpen == id, hot = enabled && Hot(a);
-        Fill(a, open || hot ? Hover : Raised, blocks: true);
-        if (open) Outline(a, Amber);
-        Label(new Rect(a.x + 10, a.y, a.width - 34, a.height), text, Body, enabled ? Ink : Faint);
-        Icon(new Rect(a.xMax - 24, a.y + (a.height - 18) / 2, 18, 18), chevronDown, enabled ? Dim : Faint);
+        bool open = dropOpen == id;
+        var whole = a;
+        bool step = enabled && items.Count > 1;
+        IconButton(a.TakeLeft(22, 2), arrowLeft, step ? () => pick(((picked < 0 ? 0 : picked) - 1 + items.Count) % items.Count) : null);
+        IconButton(a.TakeRight(22, 2), arrowRight, step ? () => pick(((picked < 0 ? -1 : picked) + 1) % items.Count) : null);
+        bool hot = enabled && Hot(a);
+        Hatched(a, hot || open);
+        if (open) Brackets(a, Amber, 6, 1.5f);
+        Label(new Rect(a.x + 10, a.y, a.width - 20, a.height), text, Body, enabled ? Ink : Faint);
         if (enabled && items.Count > 0)
             clicks.Add((a, () =>
             {
@@ -568,7 +634,7 @@ internal static class Ui
                 dropOpen = id;
                 dropTop = Math.Max(0, picked - 5);
             }));
-        if (open) { drop = (a, items, picked, pick); dropField = a; }
+        if (open) { drop = (whole, items, picked, pick); dropField = whole; }
         Tip(a, open ? null : tip);
     }
 
@@ -631,7 +697,7 @@ internal static class Ui
     {
         fieldsDrawn.Add(id);
         bool focused = focus == id, hot = Hot(a);
-        Fill(a, Field, blocks: true);
+        Fill(a, new Color(0, 0, 0, 0.55f), square: true, blocks: true); // the game's fields are dark
         Outline(a, focused ? Amber : hot ? new Color(1, 1, 1, 0.22f) : new Color(1, 1, 1, 0.1f));
         var inner = a.Inset(10, 0);
         if (!focused)

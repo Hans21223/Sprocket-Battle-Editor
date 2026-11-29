@@ -1026,7 +1026,10 @@ internal static partial class Battle
         Trace.Write($"attack {a.Name} {how}: {order.GetLog(receiver)}; {Sight(a.Tank, a.Enemy)}");
     }
 
-    /// Out of the fight: can neither move nor shoot, or all crew knocked out, or hull/components destroyed (or gone).
+    static readonly VehicleFlags? Crewed = Enum.TryParse<VehicleFlags>("Crewed", out var flag) ? flag : null;
+
+    /// Out of the fight: can neither move nor shoot, or all crew knocked out, or hull/components destroyed (or gone);
+    /// on 0.2.57 also neutralized (no crew, or no working weapons).
     internal static bool Out([System.Diagnostics.CodeAnalysis.NotNullWhen(false)] VehicleBehaviour? tank)
     {
         if (tank == null || tank.Pointer == IntPtr.Zero || tank.WasCollected) return true;
@@ -1036,6 +1039,9 @@ internal static partial class Battle
             var flags = tank.Flags;
             if ((flags & VehicleFlags.Enabled) == 0) return true;
             if ((flags & (VehicleFlags.Mobile | VehicleFlags.Armed)) == 0) return true;
+            // 0.2.57 ends battles on "neutralized": no crew (they now abandon a tank under half crew) or no working
+            // weapons. Its Crewed flag doesn't exist on older builds, so it's looked up by name.
+            if (Crewed is { } crewed && ((flags & crewed) == 0 || (flags & VehicleFlags.Armed) == 0)) return true;
 
             int totalCrew = 0;
             int aliveCrew = 0;

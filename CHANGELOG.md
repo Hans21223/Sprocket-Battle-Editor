@@ -19,6 +19,18 @@
   and decals were never copied. Older recordings still play their copied models.
 - Career mode (work in progress since 0.18.2): a design company in its country's war, with research, contracts
   and a world map.
+- The look follows the base game's screens: black see-through panels with square corners, orange small-caps
+  captions, corner brackets on what's picked, and <value> steppers on hatched bars (a click on the value lists them all).
+- The menu is laid out as the game's Scenarios screen: the battle's map behind, a large title and plain list on the
+  left, what it is (objectives ticked, fail conditions crossed) along the bottom, settings and Play on the right.
+- Career no longer jumps straight in: its tab shows the new career's setup, or the career in progress to continue.
+- A Hierarchy at the top of the editor's right column, as Unity's: tanks by team, the mission's zones, mines and
+  obstacles, the cameras. Click picks (again: flies there), the eye hides a marker in the editor, the lock lets
+  map clicks go past it.
+- Fog works on custom maps: they have no game environment controller, so the battle gets its own fog volume.
+- On 0.2.57 a tank counts as out of the fight when it's neutralized, as the game now ends battles: no crew (crews
+  abandon a tank under half crew) or no working weapons. Mission rules like "tank destroyed" follow it.
+- Fix: the menu's battle details stayed empty after a battle: a map picture unloaded with the scene was read again.
 - Fix: Edit design and leaving a battle for the main menu found no scene controller on a custom map
   ("The game's scene controller isn't ready"): it's now found through the game's scene manager.
 - In-game checks still to do: the version 4 replay posing, Edit design's round trip, typed text from the game's

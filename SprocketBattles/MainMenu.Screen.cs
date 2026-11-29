@@ -24,134 +24,173 @@ internal static partial class MainMenu
         if (careerOpen) { CareerDraw(); return; }
         if (!menuOpen) return;
         var all = new Rect(0, 0, Ui.W, Ui.H);
-        Ui.Fill(all, new Color(0.055f, 0.06f, 0.055f, 0.985f), square: true, blocks: true);
+        Ui.Fill(all, new Color(0.03f, 0.032f, 0.03f, 0.97f), square: true, blocks: true);
         Ui.Block(all);
-        // The top bar: the name, the tabs, and the way out.
-        var bar = new Rect(0, 0, Ui.W, 56);
-        Ui.Fill(new Rect(0, 55, Ui.W, 1), Ui.Edge, square: true);
-        var r = bar.Inset(24, 8);
-        Ui.Label(r.TakeLeft(200), "Battle Editor", Ui.Big, Ui.Ink, bold: true);
-        Ui.Tabs(r.TakeLeft(560).Inset(0, -8), new[] { "Battles", "Quick battle", "Gauntlet", "Career" }, (int)menuTab, i =>
+        // The map in question behind everything, as the game's Scenarios screen shows its picture.
+        if (BackdropMap() is { } backdrop) Ui.Picture(all, MapPicture(backdrop), new Color(0.8f, 0.8f, 0.8f, 1), crop: true);
+        Ui.BackButton(new Rect(40, 24, 62, 30), () => { if (importOpen) importOpen = false; else if (choosingMap) choosingMap = false; else Close(); },
+            "Back (Esc)");
+        Ui.Title(new Rect(40, 64, 440, 56), menuTab switch { MenuTab.Quick => "Quick battle", MenuTab.Gauntlet => "Gauntlet", MenuTab.Career => "Career", _ => choosingMap ? "New battle" : "Battle Editor" });
+        Ui.Tabs(new Rect(520, 70, 620, 44), new[] { "Battles", "Quick battle", "Gauntlet", "Career" }, (int)menuTab, i =>
         {
-            if ((MenuTab)i == MenuTab.Career) { OpenCareer(); return; }
-            menuTab = (MenuTab)i; choosingMap = false; importOpen = false; deleteArmed = false;
+            menuTab = (MenuTab)i; choosingMap = false; importOpen = false; deleteArmed = false; Ui.CancelTyping();
         });
-        Ui.Button(r.TakeRight(100), "Close", Close, Ui.Look.Quiet, tip: "Back to the game's menu (Esc)");
-        Ui.Button(r.TakeRight(170), "Import a shared battle", () =>
+        Ui.Button(new Rect(Ui.W - 40 - 210, 24, 210, 30), "Import a shared battle", () =>
         {
             importOpen = true; sharedZips = Sharing.Find(new[] { Files.Shared, Files.Downloads });
         }, Ui.Look.Quiet, tip: "A battle someone sent you as a .zip");
-        var body = new Rect(24, 76, Ui.W - 48, Ui.H - 100);
         if (Time.unscaledTime < noteUntil && note.Length > 0)
         {
-            float width = Math.Min(Ui.W - 48, Ui.Width(note) + 48);
-            Ui.Box(new Rect((Ui.W - width) / 2f, 64, width, 36), note);
-            body = new Rect(body.x, body.y + 40, body.width, body.height - 40);
+            float width = Math.Min(Ui.W - 80, Ui.Width(note) + 48);
+            Ui.Box(new Rect((Ui.W - width) / 2f, 24, width, 34), note);
         }
+        var left = new Rect(40, 138, 440, Ui.H - 138 - 40);
+        var right = new Rect(Ui.W - 40 - 400, 138, 400, Ui.H - 138 - 40);
+        var bottom = new Rect(left.xMax + 40, Ui.H - 40 - 200, right.x - left.xMax - 80, 200);
         switch (menuTab)
         {
-            case MenuTab.Quick: QuickPage(body); break;
-            case MenuTab.Gauntlet: GauntletPage(body); break;
-            default: if (choosingMap) MapPage(body); else BattlesPage(body); break;
+            case MenuTab.Quick: QuickPage(left, bottom, right); break;
+            case MenuTab.Gauntlet: GauntletPage(left, bottom, right); break;
+            case MenuTab.Career: CareerPage(left, bottom, right); break;
+            default:
+                if (choosingMap) MapPage(new Rect(40, 138, Ui.W - 80, Ui.H - 178));
+                else BattlesPage(left, bottom, right);
+                break;
         }
         if (importOpen) ImportDialog();
     }
 
+    /// The map whose picture is behind the page.
+    static string? BackdropMap()
+    {
+        var maps = MapList();
+        return menuTab switch
+        {
+            MenuTab.Quick => quickMap >= 0 && quickMap < maps.Count ? maps[quickMap].Map : null,
+            MenuTab.Gauntlet => gauntletMap >= 0 && gauntletMap < maps.Count ? maps[gauntletMap].Map : null,
+            MenuTab.Battles when !choosingMap && picked >= 0 && picked < battles.Count => battles[picked].Battle.Map,
+            _ => null,
+        };
+    }
+
+    /// A black see-through column over the picture, as the game's own panels are.
+    static Rect Column(Rect a) { Ui.Panel(a); return a.Inset(Ui.Pad + 2); }
+
     // ---------- your battles ----------
 
-    static void BattlesPage(Rect body)
+    static void BattlesPage(Rect left, Rect bottom, Rect right)
     {
-        var list = body.TakeLeft(460, 24);
-        var top = list.TakeTop(40);
-        Ui.Button(top.TakeLeft(150), "New battle", () => { choosingMap = true; maps = null; newName = ""; }, Ui.Look.Primary,
+        var list = Column(left);
+        var top = list.TakeTop(Ui.Row + 4);
+        Ui.Button(top.TakeLeft(140), "New battle", () => { choosingMap = true; maps = null; newName = ""; }, Ui.Look.Primary,
             tip: "Pick a map, then place tanks, a mission and a cinematic");
         Ui.TextBox(top, "battle search", battleSearch, v => battleSearch = v, "Search battles");
+        list.TakeTop(4);
         var shown = battles.Select((b, i) => (b.Path, b.Battle, Index: i))
             .Where(b => battleSearch.Length == 0 || b.Battle.Name.Contains(battleSearch, StringComparison.OrdinalIgnoreCase)
                 || b.Battle.Map.Contains(battleSearch, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (battles.Count == 0)
-            Ui.Label(list.TakeTop(60), "No battles yet. New battle picks a map; then you place the tanks.", Ui.Body, Ui.Dim, wrap: true);
+        if (battles.Count == 0) Ui.Label(list.TakeTop(60), "No battles yet. New battle picks a map; then you place the tanks.", Ui.Body, Ui.Dim, wrap: true);
         else if (shown.Count == 0) Ui.Label(list.TakeTop(40), "None match the search.", Ui.Body, Ui.Dim);
-        Ui.List(list, "menu battles", shown.Count, 40, (i, row) =>
+        Ui.Fill(new Rect(list.x - 6, list.y, 1, list.height), new Color(1, 1, 1, 0.25f), square: true); // the game's list rule
+        Ui.List(list, "menu battles", shown.Count, 36, (i, row) =>
         {
             var (_, b, index) = shown[i];
             string lineup = b.FreeForAll ? $"FFA {b.Units.Count}" : $"{b.Units.Count(u => u.Team == 0)} vs {b.Units.Count(u => u.Team == 1)}";
-            Ui.Item(row, b.Name, $"{b.Map} · {lineup}{(b.Locked ? " · locked" : "")}", index == picked, () => { picked = index; deleteArmed = false; });
+            Ui.Item(row, b.Name, lineup + (b.Locked ? " · locked" : ""), index == picked, () => { picked = index; deleteArmed = false; });
         });
-        if (picked >= 0 && picked < battles.Count) BattleDetails(body, battles[picked].Path, battles[picked].Battle);
+        if (picked < 0 || picked >= battles.Count) return;
+        var (path, battle) = battles[picked];
+        BattleInfo(bottom, path, battle);
+        BattleSettings(right, path, battle);
     }
 
-    static void BattleDetails(Rect area, string path, BattleFile b)
+    /// Along the bottom, over the picture: what the battle is, its objectives and fail conditions.
+    static void BattleInfo(Rect area, string path, BattleFile b)
     {
-        var picture = area.TakeTop(Math.Min(area.width * 0.36f, area.height * 0.38f), 14);
-        Ui.Fill(picture, Ui.Raised);
-        Ui.Picture(picture, MapPicture(b.Map), crop: true);
-        var head = area.TakeTop(40);
-        if (b.Locked) Ui.Label(head, b.Name, Ui.Big, Ui.Ink, bold: true);
-        else Ui.TextBox(head.TakeLeft(Math.Min(560, head.width)), "rename " + path, b.Name, v => Rename(path, b, v), "Name", live: false,
-            check: v => v.Trim().Length == 0 ? "A battle needs a name" : null, tip: "Rename it (Enter keeps it)", size: Ui.Heading + 3);
-        Ui.Label(area.TakeTop(22), $"{b.Map} · saved {File.GetLastWriteTime(path):d MMM yyyy}" + (b.Locked ? " · shared locked: play only" : ""), Ui.Small, Ui.Dim);
-        Ui.Label(area.TakeTop(44), Summary(b), Ui.Body, Ui.Ink, wrap: true);
-        var actions = area.TakeBottom(Ui.Row + 6);
-        var columns = area.Columns(2, 24);
-        var left = columns[0];
-        var right = columns[1];
-        // What it is: description, objectives and fail conditions (shown as written, or from its rules).
-        if (!b.Locked)
-        {
-            Ui.TextBox(left.TakeTop(Ui.Row), "describe " + path, b.Description, v => { b.Description = v.Trim(); Save(path, b); }, "Add a description",
-                live: false, max: 400);
-            Ui.TextBox(left.TakeTop(Ui.Row), "objective " + path, b.Objective, v => { b.Objective = v.Trim(); Save(path, b); },
-                "Objectives (from its rules)", live: false, tip: "Several: separate them with ;", max: 400);
-            Ui.TextBox(left.TakeTop(Ui.Row), "failure " + path, b.Failure, v => { b.Failure = v.Trim(); Save(path, b); },
-                "Fails if (from its rules)", live: false, tip: "Several: separate them with ;", max: 400);
-        }
+        var r = Column(area);
+        var head = r.TakeTop(34);
+        Ui.Label(head, b.Name, Ui.Big, Ui.Ink, bold: true);
+        Ui.Label(r.TakeTop(20), $"{b.Map} · saved {File.GetLastWriteTime(path):d MMM yyyy}" + (b.Locked ? " · shared locked: play only" : ""), Ui.Small, Ui.Dim);
+        var columns = r.Columns(2, 24);
+        var text = columns[0];
+        Ui.Label(text, Summary(b), Ui.Body, Ui.Ink, wrap: true);
+        var goals = columns[1];
         var rules = b.Mission?.Rules ?? new();
-        var wins = b.Objective.Length > 0 ? BattleFile.Lines(b.Objective) : rules.Where(r => r.Then.Do == "victory").Select(r => Condition(r, b.Mission!)).ToArray();
-        var losses = b.Failure.Length > 0 ? BattleFile.Lines(b.Failure) : rules.Where(r => r.Then.Do == "defeat").Select(r => Condition(r, b.Mission!)).ToArray();
-        Ui.Label(left.TakeTop(22), "Win: " + (wins.Length > 0 ? string.Join("; ", wins) : "destroy every enemy tank"), Ui.Small, Ui.Ink);
-        Ui.Label(left.TakeTop(22), "Lose: " + (losses.Length > 0 ? string.Join("; ", losses) : "lose all vehicles"), Ui.Small, Ui.Ink);
-        // Its settings.
+        var wins = b.Objective.Length > 0 ? BattleFile.Lines(b.Objective) : rules.Where(x => x.Then.Do == "victory").Select(x => Condition(x, b.Mission!)).ToArray();
+        var losses = b.Failure.Length > 0 ? BattleFile.Lines(b.Failure) : rules.Where(x => x.Then.Do == "defeat").Select(x => Condition(x, b.Mission!)).ToArray();
+        foreach (var win in (wins.Length > 0 ? wins : new[] { "Destroy every enemy tank" }).Take(3))
+        {
+            var line = goals.TakeTop(24, 2);
+            Ui.Mark(line.TakeLeft(18), good: true);
+            Ui.Label(line, win, Ui.Body, Ui.Ink);
+        }
+        foreach (var loss in (losses.Length > 0 ? losses : new[] { "Lose all vehicles" }).Take(2))
+        {
+            var line = goals.TakeTop(24, 2);
+            Ui.Mark(line.TakeLeft(18), good: false);
+            Ui.Label(line, loss, Ui.Body, Ui.Ink);
+        }
+    }
+
+    /// The right column, as the game's Custom Battle screen keeps its settings: the battle's settings, its texts,
+    /// what you can do with it, and Play at the bottom.
+    static void BattleSettings(Rect area, string path, BattleFile b)
+    {
+        var r = Column(area);
         void Setting(string label, string id, string now, IReadOnlyList<string> all, Action<string> set)
         {
-            var row = right.TakeTop(Ui.Row);
-            Ui.Label(row.TakeLeft(110), label, Ui.Body, Ui.Dim);
+            var row = r.TakeTop(Ui.Row);
+            Ui.Label(row.TakeLeft(110), label, Ui.Body, Ui.Ink);
             int at = Math.Max(0, all.ToList().IndexOf(now));
             Ui.Dropdown(row, id, all[at], all, at, i => { set(all[i]); Save(path, b); }, enabled: !b.Locked,
                 tip: b.Locked ? "Set by this battle's maker" : null);
         }
+        Ui.Caption(r.TakeTop(20), "Battle");
         if (!b.Locked)
         {
-            var mode = right.TakeTop(Ui.Row);
-            Ui.Label(mode.TakeLeft(110), "Mode", Ui.Body, Ui.Dim);
+            var mode = r.TakeTop(Ui.Row);
+            Ui.Label(mode.TakeLeft(110), "Mode", Ui.Body, Ui.Ink);
             Ui.Segments(mode, new[] { "Team battle", "Free for all" }, b.FreeForAll ? 1 : 0, i => { b.FreeForAll = i == 1; Save(path, b); });
         }
         Setting("Time of day", "time " + path, b.TimeOfDay, BattleTimeOfDay.Names, v => b.TimeOfDay = v);
         Setting("Clouds", "clouds " + path, b.Clouds, CloudNames, v => b.Clouds = v);
         Setting("Fog", "fog " + path, b.Fog, FogNames, v => b.Fog = v);
-        if (b.FreeForAll && !b.Locked) SpawnSettings(ref right, "spawn " + path, b.FreeForAllSpawns ??= new FreeForAllSpawnSettings(), () => Save(path, b));
-        // What you can do with it.
-        var buttons = new List<(string Text, Action Act, Ui.Look Look, bool Enabled, string Tip)>();
+        if (b.FreeForAll && !b.Locked) SpawnSettings(ref r, "spawn " + path, b.FreeForAllSpawns ??= new FreeForAllSpawnSettings(), () => Save(path, b));
+        if (!b.Locked)
+        {
+            r.TakeTop(4);
+            Ui.Caption(r.TakeTop(20), "What it says");
+            Ui.TextBox(r.TakeTop(Ui.Row), "rename " + path, b.Name, v => Rename(path, b, v), "Name", live: false,
+                check: v => v.Trim().Length == 0 ? "A battle needs a name" : null, tip: "Rename it (Enter keeps it)");
+            Ui.TextBox(r.TakeTop(Ui.Row), "describe " + path, b.Description, v => { b.Description = v.Trim(); Save(path, b); }, "Add a description",
+                live: false, max: 400);
+            Ui.TextBox(r.TakeTop(Ui.Row), "objective " + path, b.Objective, v => { b.Objective = v.Trim(); Save(path, b); },
+                "Objectives (from its rules)", live: false, tip: "Several: separate them with ;", max: 400);
+            Ui.TextBox(r.TakeTop(Ui.Row), "failure " + path, b.Failure, v => { b.Failure = v.Trim(); Save(path, b); },
+                "Fails if (from its rules)", live: false, tip: "Several: separate them with ;", max: 400);
+        }
+        // Play at the bottom right, as the game's start; the rest above it.
+        var play = r.TakeBottom(Ui.Row + 10);
         if (b.PickCapacity > 0)
         {
-            buttons.Add(("Choose tanks & play", () => ChooseTanksAndPlay(b), Ui.Look.Primary, true, "Pick your own tanks in the designer, within its limits"));
-            buttons.Add(("Play its tanks", () => PlayAuthoredTanks(b), Ui.Look.Normal, true, "Play with the tanks it was made with"));
+            var two = play.Columns(2, 8);
+            Ui.Button(two[0], "Play its tanks", () => PlayAuthoredTanks(b), tip: "Play with the tanks it was made with");
+            Ui.Button(two[1], "Choose & play", () => ChooseTanksAndPlay(b), Ui.Look.Primary, tip: "Pick your own tanks in the designer, within its limits");
         }
-        else buttons.Add(("Play", () => Start(b, play: true), Ui.Look.Primary, true, "Start the battle"));
-        buttons.Add(("Edit", () => Start(b, play: false), Ui.Look.Normal, !b.Locked, b.Locked ? "Shared locked: it can be played, not edited" : "Open it in the editor"));
-        buttons.Add(("Duplicate", () => Duplicate(b), Ui.Look.Normal, true, "A copy to change"));
-        buttons.Add(("Share", () => Share(b, locked: false), Ui.Look.Normal, true, "One .zip with its designs and pictures, to send"));
-        buttons.Add(("Share locked", () => Share(b, locked: true), Ui.Look.Normal, true, "Others can play it but not edit it"));
-        buttons.Add((deleteArmed ? "Sure? Delete" : "Delete", () =>
+        else Ui.Button(play, "Play", () => Start(b, play: true), Ui.Look.Primary, tip: "Start the battle");
+        var more = r.TakeBottom(Ui.Row, 8).Columns(3, 6);
+        Ui.Button(more[0], "Edit", () => Start(b, play: false), enabled: !b.Locked, tip: b.Locked ? "Shared locked: it can be played, not edited" : "Open it in the editor");
+        Ui.Button(more[1], "Duplicate", () => Duplicate(b), tip: "A copy to change");
+        Ui.Button(more[2], deleteArmed ? "Sure?" : "Delete", () =>
         {
             if (!deleteArmed) { deleteArmed = true; return; }
             try { File.Delete(path); } catch (Exception ex) { Tell($"Couldn't delete it: {ex.Message}"); return; }
             deleteArmed = false;
             Open();
-        }, Ui.Look.Danger, true, deleteArmed ? "Click again to delete it for good" : "Delete this battle (asks once more)"));
-        var cells = actions.Columns(buttons.Count, 8);
-        for (int i = 0; i < buttons.Count; i++)
-            Ui.Button(cells[i], buttons[i].Text, buttons[i].Act, buttons[i].Look, buttons[i].Enabled, buttons[i].Tip);
+        }, Ui.Look.Danger, tip: deleteArmed ? "Click again to delete it for good" : "Delete this battle (asks once more)");
+        var share = r.TakeBottom(Ui.Row, 6).Columns(2, 6);
+        Ui.Button(share[0], "Share", () => Share(b, locked: false), tip: "One .zip with its designs and pictures, to send");
+        Ui.Button(share[1], "Share locked", () => Share(b, locked: true), tip: "Others can play it but not edit it");
     }
 
     /// One paragraph on what a battle is: its sides, time, spawns, reserves, the player's choices, mission and film.
@@ -188,10 +227,10 @@ internal static partial class MainMenu
     /// New battle: its name, and the maps as cards.
     static void MapPage(Rect body)
     {
-        var top = body.TakeTop(40, 16);
-        Ui.Button(top.TakeLeft(110), "Back", () => choosingMap = false, Ui.Look.Quiet, tip: "Esc");
-        Ui.Label(top.TakeLeft(220), "New battle: pick a map", Ui.Heading + 2, bold: true);
+        var top = body.TakeTop(Ui.Row, 16);
+        Ui.Caption(top.TakeLeft(160), "Its name");
         Ui.TextBox(top.TakeLeft(420), "new battle name", newName, v => newName = v, "Its name (or the map's)");
+        Ui.Label(top, "Then pick its map", Ui.Body, Ui.Dim);
         var all = MapList();
         if (all.Count == 0) { Ui.Label(body.TakeTop(40), "Couldn't find the game's maps.", Ui.Body, Ui.Dim); return; }
         const float cardWidth = 340, cardHeight = 230;
@@ -270,37 +309,36 @@ internal static partial class MainMenu
     static int quickEra = -1; // the era quick battle tanks are picked from (-1: any)
     static string? QuickEra() => Files.EraList().ElementAtOrDefault(quickEra)?.Name;
 
-    static void QuickPage(Rect body)
+    static void QuickPage(Rect left, Rect bottom, Rect right)
     {
         var maps = MapList();
-        var form = body.TakeLeft(460, 24);
-        Ui.Label(form.TakeTop(30), "Quick battle", Ui.Heading + 2, bold: true);
-        Ui.Label(form.TakeTop(40), "Random designs a side, started where the game spawns them. Nothing is saved.", Ui.Small, Ui.Dim, wrap: true);
+        var form = Column(left);
+        Ui.Caption(form.TakeTop(20), "Battle");
         var mode = form.TakeTop(Ui.Row);
-        Ui.Label(mode.TakeLeft(130), "Mode", Ui.Body, Ui.Dim);
+        Ui.Label(mode.TakeLeft(130), "Mode", Ui.Body, Ui.Ink);
         Ui.Segments(mode, new[] { "Team battle", "Free for all" }, quickFreeForAll ? 1 : 0, i => { quickFreeForAll = i == 1; if (quickFreeForAll) quickSize = Math.Min(quickSize, 3); });
         Field(ref form, "Map", "quick map", quickMap < 0 || quickMap >= maps.Count ? "Any map" : maps[quickMap].Map,
             new[] { "Any map" }.Concat(maps.Select(m => m.Map)).ToList(), quickMap + 1, i => quickMap = i - 1);
         var sizes = (quickFreeForAll ? QuickSizes.Take(4) : QuickSizes).Select(n => quickFreeForAll ? $"{2 * n} tanks in all" : $"{n} a side").ToList();
         Field(ref form, quickFreeForAll ? "Tanks" : "Tanks a side", "quick size", sizes[Math.Min(quickSize, sizes.Count - 1)], sizes, quickSize, i => quickSize = i);
-        PoolField(ref form, "Your designs", "quick player pool", quickPlayerPool, quickPlayerFaction, (p, f) => { quickPlayerPool = p; quickPlayerFaction = f; });
-        PoolField(ref form, "Enemy designs", "quick enemy pool", quickEnemyPool, quickEnemyFaction, (p, f) => { quickEnemyPool = p; quickEnemyFaction = f; });
+        Field(ref form, "Time of day", "quick time", quickTimeOfDay, BattleTimeOfDay.Names, BattleTimeOfDay.Names.ToList().IndexOf(quickTimeOfDay),
+            i => quickTimeOfDay = BattleTimeOfDay.Names[i]);
+        form.TakeTop(4);
+        Ui.Caption(form.TakeTop(20), "Designs");
+        PoolField(ref form, "Yours", "quick player pool", quickPlayerPool, quickPlayerFaction, (p, f) => { quickPlayerPool = p; quickPlayerFaction = f; });
+        PoolField(ref form, "Enemy's", "quick enemy pool", quickEnemyPool, quickEnemyFaction, (p, f) => { quickEnemyPool = p; quickEnemyFaction = f; });
         var eras = Files.EraList().Select(e => e.Name).ToList();
         Field(ref form, "Era", "quick era", quickEra < 0 || quickEra >= eras.Count ? "Any era" : eras[quickEra], new[] { "Any era" }.Concat(eras).ToList(),
             quickEra + 1, i => quickEra = i - 1);
-        Field(ref form, "Time of day", "quick time", quickTimeOfDay, BattleTimeOfDay.Names, BattleTimeOfDay.Names.ToList().IndexOf(quickTimeOfDay),
-            i => quickTimeOfDay = BattleTimeOfDay.Names[i]);
         SpawnSettings(ref form, "quick spawn", quickSpawns, () => { });
-        Ui.Button(form.TakeTop(Ui.Row + 8), "Start", QuickBattle, Ui.Look.Primary);
+        Ui.Button(form.TakeBottom(Ui.Row + 10), "Start", QuickBattle, Ui.Look.Primary, tip: "Random designs, started where the game spawns them");
         bool chosen = quickMap >= 0 && quickMap < maps.Count;
-        var picture = body.TakeTop(Math.Min(body.width * 0.4f, body.height * 0.55f), 14);
-        Ui.Fill(picture, Ui.Raised);
-        Ui.Picture(picture, chosen ? MapPicture(maps[quickMap].Map) : maps.Count > 0 ? MapPicture(maps[0].Map) : null, crop: true);
-        Ui.Label(body.TakeTop(120),
-            (quickFreeForAll ? $"Free for all: {2 * QuickSizes[quickSize]} tanks, every one fights every other. " : $"Team battle: {QuickSizes[quickSize]} against {QuickSizes[quickSize]}. ") +
+        var info = Column(bottom);
+        Ui.Label(info.TakeTop(34), "Quick battle", Ui.Big, Ui.Ink, bold: true);
+        Ui.Label(info, (quickFreeForAll ? $"Free for all: {2 * QuickSizes[quickSize]} tanks, every one fights every other. " : $"Team battle: {QuickSizes[quickSize]} against {QuickSizes[quickSize]}. ") +
             $"Your designs: {QuickDesigns(0).Count} from {FactionSelectionLabel(quickPlayerPool, quickPlayerFaction)}. " +
             $"Enemy designs: {QuickDesigns(1).Count} from {FactionSelectionLabel(quickEnemyPool, quickEnemyFaction)}. " +
-            $"On {(chosen ? maps[quickMap].Map : "a map picked at random")}; the map may take fewer tanks. " + SpawnDescription(quickSpawns),
+            $"On {(chosen ? maps[quickMap].Map : "a map picked at random")}; the map may take fewer tanks. " + SpawnDescription(quickSpawns) + " Nothing is saved.",
             Ui.Body, Ui.Ink, wrap: true);
     }
 
@@ -340,37 +378,74 @@ internal static partial class MainMenu
     static string gauntletTimeOfDay = BattleTimeOfDay.MapDefault;
     static readonly FreeForAllSpawnSettings gauntletSpawns = new() { Randomize = false, MinSpacing = 80, MaxSpacing = 200 };
 
-    static void GauntletPage(Rect body)
+    static void GauntletPage(Rect left, Rect bottom, Rect right)
     {
         var maps = MapList();
         bool hasSave = Gauntlet.TryGetSavedRun(out var save);
-        var form = body.TakeLeft(460, 24);
-        Ui.Label(form.TakeTop(30), "Gauntlet", Ui.Heading + 2, bold: true);
-        Ui.Label(form.TakeTop(40), "One tank through rounds of enemies that move up the eras. Repair and refit between rounds.", Ui.Small, Ui.Dim, wrap: true);
+        var form = Column(left);
         if (hasSave && save != null)
-            Ui.Button(form.TakeTop(Ui.Row + 8), $"Resume run · round {save.Round} of {save.Settings.Rounds}", Gauntlet.Resume, Ui.Look.Primary,
+        {
+            Ui.Caption(form.TakeTop(20), "Your run");
+            Ui.Button(form.TakeTop(Ui.Row + 8), $"Resume · round {save.Round} of {save.Settings.Rounds}", Gauntlet.Resume, Ui.Look.Primary,
                 tip: $"{save.Credits:N0} funds, {save.Settings.TimeOfDay}");
+            form.TakeTop(6);
+        }
+        Ui.Caption(form.TakeTop(20), hasSave ? "A new run" : "The run");
         Field(ref form, "Map", "gauntlet map", gauntletMap < 0 || gauntletMap >= maps.Count ? "Random map" : maps[gauntletMap].Map,
             new[] { "Random map" }.Concat(maps.Select(m => m.Map)).ToList(), gauntletMap + 1, i => gauntletMap = i - 1);
         Field(ref form, "Time of day", "gauntlet time", gauntletTimeOfDay, BattleTimeOfDay.Names, BattleTimeOfDay.Names.ToList().IndexOf(gauntletTimeOfDay),
             i => gauntletTimeOfDay = BattleTimeOfDay.Names[i]);
         var funds = form.TakeTop(Ui.Row);
-        Ui.Label(funds.TakeLeft(130), "Starting funds", Ui.Body, Ui.Dim);
+        Ui.Label(funds.TakeLeft(130), "Starting funds", Ui.Body, Ui.Ink);
         Ui.NumberBox(funds, "gauntlet funds", gauntletBudget, v => gauntletBudget = (int)v, 1000, 10000000, "N0");
         var rounds = form.TakeTop(Ui.Row);
-        Ui.Label(rounds.TakeLeft(130), "Rounds", Ui.Body, Ui.Dim);
+        Ui.Label(rounds.TakeLeft(130), "Rounds", Ui.Body, Ui.Ink);
         Ui.NumberBox(rounds, "gauntlet rounds", gauntletRounds, v => gauntletRounds = (int)v, 2, 30);
         PoolField(ref form, "Enemy designs", "gauntlet pool", gauntletPool, gauntletEnemyFaction, (p, f) => { gauntletPool = p; gauntletEnemyFaction = f; });
         SpawnSettings(ref form, "gauntlet spawn", gauntletSpawns, () => { });
-        Ui.Button(form.TakeTop(Ui.Row + 8), hasSave ? "Start a new run" : "Choose tank & start", StartGauntlet, hasSave ? Ui.Look.Normal : Ui.Look.Primary,
+        Ui.Button(form.TakeBottom(Ui.Row + 10), hasSave ? "Start a new run" : "Choose tank & start", StartGauntlet, hasSave ? Ui.Look.Normal : Ui.Look.Primary,
             tip: hasSave ? "Your saved run is replaced" : null);
-        bool chosen = gauntletMap >= 0 && gauntletMap < maps.Count;
-        var picture = body.TakeTop(Math.Min(body.width * 0.4f, body.height * 0.55f), 14);
-        Ui.Fill(picture, Ui.Raised);
-        Ui.Picture(picture, chosen ? MapPicture(maps[gauntletMap].Map) : maps.Count > 0 ? MapPicture(maps[0].Map) : null, crop: true);
-        Ui.Label(body.TakeTop(100), $"Start with {gauntletBudget:N0} funds and fight {gauntletRounds} rounds. Enemy designs: " +
+        var info = Column(bottom);
+        Ui.Label(info.TakeTop(34), "Gauntlet", Ui.Big, Ui.Ink, bold: true);
+        Ui.Label(info, $"One tank through {gauntletRounds} rounds of enemies that move up the eras, starting with {gauntletBudget:N0} funds. Enemy designs: " +
             $"{RandomDesigns(gauntletPool, null, gauntletEnemyFaction).Count} from {FactionSelectionLabel(gauntletPool, gauntletEnemyFaction)}. " +
-            "Pay era fees to move your tank up the eras." + (gauntletSpawns.Randomize ? " " + SpawnDescription(gauntletSpawns) : ""), Ui.Body, Ui.Ink, wrap: true);
+            "Repair and refit between rounds; pay era fees to move your tank up the eras." + (gauntletSpawns.Randomize ? " " + SpawnDescription(gauntletSpawns) : ""),
+            Ui.Body, Ui.Ink, wrap: true);
+    }
+
+    /// The Career tab: a new career's setup (the company, its country, the war), or the career in progress to continue.
+    /// Career mode itself opens only from here.
+    static void CareerPage(Rect left, Rect bottom, Rect right)
+    {
+        var s = Career.Load();
+        if (s == null) { CareerSetup(new Rect(left.x, left.y, Ui.W - 80, left.height)); return; }
+        var r = Column(left);
+        var flag = r.TakeTop(140);
+        Ui.Picture(flag.TakeLeft(210), FlagTexture(s.Company), crop: true);
+        Ui.Label(flag.TakeTop(36), s.Company.Name, Ui.Big, Ui.Ink, bold: true);
+        Ui.Label(flag.TakeTop(24), $"Designs for {s.Country.Name}", Ui.Body, Ui.Dim);
+        Ui.Label(flag, $"At war with {s.Enemy.Name}", Ui.Body, Ui.Dim);
+        r.TakeTop(6);
+        int held = s.Sectors.Count(x => x.Ours);
+        foreach (var (label, value) in new[] { ("Week", $"{s.Week} · {s.Today:d MMM yyyy}"), ("Funds", s.Credits.ToString("N0")),
+            ("Reputation", s.Reputation.ToString()), ("Sectors", $"{held} of {s.Sectors.Count}"), ("In service", $"{s.Service.Count} designs") })
+        {
+            var row = r.TakeTop(30, 2);
+            Ui.Fill(new Rect(row.x, row.yMax - 1, row.width, 1), Ui.Edge, square: true);
+            Ui.Label(row, label, Ui.Body, Ui.Dim);
+            Ui.Label(row, value, Ui.Body, Ui.Ink, Ui.Right, bold: true);
+        }
+        Ui.Button(r.TakeBottom(Ui.Row + 10), s.Outcome.Length > 0 ? "See the end of the war" : "Continue career", OpenCareer, Ui.Look.Primary);
+        bool armed = Time.unscaledTime - careerAbandonArmed < 5;
+        Ui.Button(r.TakeBottom(Ui.Row, 8), armed ? "Click again to abandon" : "Abandon and start again", () =>
+        {
+            if (armed) { Career.Abandon(); careerAbandonArmed = -10; careerTab = 1; careerCache.Clear(); }
+            else careerAbandonArmed = Time.unscaledTime;
+        }, Ui.Look.Danger, tip: "The save is renamed, never deleted");
+        var info = Column(bottom);
+        Ui.Label(info.TakeTop(34), s.Outcome == "won" ? "The war is won" : s.Outcome == "lost" ? "The war is lost" : "The war goes on", Ui.Big, Ui.Ink, bold: true);
+        Ui.Label(info, Career.Report.Length > 0 ? Career.Report : "Your company designs tanks for its country's army. Continue to see the map, research and contracts.",
+            Ui.Body, Ui.Ink, wrap: true);
     }
 
     static void StartGauntlet()
@@ -393,7 +468,7 @@ internal static partial class MainMenu
     static void Field(ref Rect form, string label, string id, string now, IReadOnlyList<string> all, int picked, Action<int> pick)
     {
         var row = form.TakeTop(Ui.Row);
-        Ui.Label(row.TakeLeft(130), label, Ui.Body, Ui.Dim);
+        Ui.Label(row.TakeLeft(130), label, Ui.Body, Ui.Ink);
         Ui.Dropdown(row, id, now, all, picked, pick);
     }
 

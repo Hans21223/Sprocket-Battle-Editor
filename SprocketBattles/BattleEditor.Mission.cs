@@ -40,6 +40,7 @@ public sealed partial class BattleEditor
         for (int i = 0; i < m.Zones.Count; i++)
         {
             var z = m.Zones[i];
+            if (Hidden(z)) continue;
             bool picked = missionPick == z;
             var c = Files.Vector(z.Center);
             var colour = picked ? PickedColour : ZoneColour;
@@ -56,10 +57,11 @@ public sealed partial class BattleEditor
             Mark(PrimitiveType.Sphere, Mission.Ground(c + Vector3.right * z.Radius) + Vector3.up, Vector3.one * 2.2f, colour, new Hit(null, Part.Zone, -1 - i));
         }
         for (int i = 0; i < m.Mines.Count; i++)
-            Mark(PrimitiveType.Cylinder, Files.Vector(m.Mines[i].Position) + Vector3.up * 0.15f, new Vector3(1.6f, 0.15f, 1.6f),
+            if (!Hidden(m.Mines[i])) Mark(PrimitiveType.Cylinder, Files.Vector(m.Mines[i].Position) + Vector3.up * 0.15f, new Vector3(1.6f, 0.15f, 1.6f),
                  missionPick == m.Mines[i] ? PickedColour : new Color(0.75f, 0.2f, 0.15f), new Hit(null, Part.Mine, i));
         for (int i = 0; i < m.Obstacles.Count; i++)
         {
+            if (Hidden(m.Obstacles[i])) continue;
             var o = Mission.Build(m.Obstacles[i], live: false);
             o.name = "Battle Editor obstacle marker";
             var pick = o.AddComponent<BoxCollider>();
@@ -317,8 +319,8 @@ public sealed partial class BattleEditor
     void RulesPanel()
     {
         var m = M;
-        float width = Math.Min(600, Ui.W - Side - 40 - 48);
-        var box = Ui.Panel(new Rect(Ui.W - 12 - width, Bar + 12, width, Ui.H - Bar - 12 - 42));
+        float width = Math.Min(600, Ui.W - Side - 40 - 60 - Inspector);
+        var box = Ui.Panel(new Rect(Ui.W - 24 - Inspector - width, Bar + 12, width, Ui.H - Bar - 12 - 42));
         var r = box.Inset(Ui.Pad);
         var head = r.TakeTop(28);
         Ui.Button(head.TakeRight(110, 0), "+ Add rule", () =>
