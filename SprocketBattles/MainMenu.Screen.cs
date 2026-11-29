@@ -39,6 +39,14 @@ internal static partial class MainMenu
         {
             importOpen = true; sharedZips = Sharing.Find(new[] { Files.Shared, Files.Downloads });
         }, Ui.Look.Quiet, tip: "A battle someone sent you as a .zip");
+        Ui.Button(new Rect(Ui.W - 40 - 210 - 8 - 150, 24, 150, 30), "Import a map", () =>
+        {
+            // The game's own copy of the Map Framework's folder (the Mod Manager's copy only reaches it on a reinstall).
+            string mapFramework = Path.Combine(BepInEx.Paths.PluginPath, "SprocketMaps");
+            if (!Directory.Exists(mapFramework)) { Tell("Maps are imported by the Map Framework: install it first."); return; }
+            OpenFolder(Path.Combine(mapFramework, "CustomMaps"));
+            Tell("Put the map's files in this folder (OBJ, FBX, Unity package, ZIP, 7z or GMod .gma): it's imported within about 15 seconds.");
+        }, Ui.Look.Quiet, tip: "Opens the folder the Map Framework imports maps from");
         if (Time.unscaledTime < noteUntil && note.Length > 0)
         {
             float width = Math.Min(Ui.W - 80, Ui.Width(note) + 48);
