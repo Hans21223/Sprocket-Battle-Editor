@@ -368,7 +368,7 @@ public sealed partial class BattleEditor
         PoseBeforeRender();
         Trace.Write($"replay {actor.Unit}: posing {live.Parts.Count} of {actor.Parts.Count} recorded parts ({live.Parts.Count(p => p.Data.Radius > 0)} wheels), "
             + $"{bodies} bodies held, {live.Smoke.Length + live.Particles.Length} effects ({live.Exhausts.Length} exhausts, {actor.Smoke.Count} smoke keys), "
-            + $"{actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
+            + $"{actor.Belts.Count} recorded belts ({silencedBelts.Count} of the game's swapped out); tank '{tank.name}' in '{root.name}'");
         return true;
     }
 

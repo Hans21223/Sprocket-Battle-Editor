@@ -150,7 +150,17 @@ public sealed partial class BattleEditor
         foreach (var (renderer, _) in TankBeltRenderers(visualRoot))
             if (!hiddenBelts.Any(b => b.Renderer.Pointer == renderer.Pointer))
             { hiddenBelts.Add((renderer, renderer.visible)); renderer.visible = false; }
+        // 0.2.57 draws a belt whatever its visible flag says (a replay showed its tracks twice): while hidden, the
+        // track's controller draws through the game's empty belt renderer, and gets its own back on restore.
+        foreach (var track in visualRoot.GetComponentsInChildren<Sprocket.Vehicles.Tracks.TrackAssembly>(true))
+            if (track?.Controller?.TryCast<Sprocket.ContinuousTracks.TrackBehaviour>() is { } controller
+                && controller.BeltRenderer is { } drawn && drawn.TryCast<TrackBeltInstancedRenderer>() != null)
+            {
+                silencedBelts.Add((controller, drawn));
+                controller._BeltRenderer_k__BackingField = new Sprocket.ContinuousTracks.NullBeltRenderer().Cast<Sprocket.ContinuousTracks.ITrackBeltRenderer>();
+            }
     }
+    readonly List<(Sprocket.ContinuousTracks.TrackBehaviour Track, Sprocket.ContinuousTracks.ITrackBeltRenderer Drawn)> silencedBelts = new();
 
     /// A tank's instanced belt renderers, with the game's belt part where it still has one. On 0.2.57 the belts are
     /// neither under the tank nor among its parts: only its tracks' controllers know their renderers.
@@ -188,6 +198,8 @@ public sealed partial class BattleEditor
     {
         foreach (var (renderer, visible) in hiddenBelts) renderer.visible = visible;
         hiddenBelts.Clear();
+        foreach (var (track, drawn) in silencedBelts) track._BeltRenderer_k__BackingField = drawn;
+        silencedBelts.Clear();
     }
     void ReplayBeltMarkers(ReplayActor actor, GameObject root)
     {
