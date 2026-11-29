@@ -38,6 +38,7 @@ internal static partial class MainMenu
         font ??= TMP_Settings.defaultFontAsset ?? UnityEngine.Object.FindObjectOfType<TextMeshProUGUI>()?.font;
         battles = Files.SavedBattles();
         picked = Math.Clamp(picked, 0, Math.Max(0, battles.Count - 1));
+        maps = null; // a map the Map Framework imported since the last opening shows too
         choosingMap = false;
         deleteArmed = false;
         menuOpen = true;
