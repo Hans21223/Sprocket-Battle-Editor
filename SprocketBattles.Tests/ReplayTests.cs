@@ -82,6 +82,20 @@ internal static class ReplayTests
         var spin = ReplayPoses.Rolled(new[] { Drive(0, 0, 0), Drive(1, 0, 90) }, 1);
         Check(Math.Abs(ReplayPoses.WheelTurn(spin, 1, -1, 1) - 90) < 0.05f && Math.Abs(ReplayPoses.WheelTurn(spin, 1, 1, 1) + 90) < 0.05f,
             "turning on the spot, the two sides' wheels turn opposite ways");
+        Check(Math.Abs(ReplayPoses.RolledAt(straight, 0.5f, 3) - 0.5f) < 0.01f, "driving straight, both sides roll as far as the tank");
+        // A belt seen from the side (z along the tank, y up), in either order around: rolling forwards runs the bottom
+        // backwards; a whole loop's length brings every segment back.
+        static float[] Belt(params (float Z, float Y)[] at) => at.SelectMany(p => new[] { 0f, p.Y, p.Z, 0f, 0f, 0f, 1f, 1f, 1f, 1f }).ToArray();
+        foreach (var loop in new[] { Belt((1, 0), (-1, 0), (-1, 1), (1, 1)), Belt((1, 1), (-1, 1), (-1, 0), (1, 0)) })
+        {
+            var moved = new float[loop.Length];
+            int front = Enumerable.Range(0, 4).First(i => loop[i * 10 + 1] == 0 && loop[i * 10 + 2] == 1); // the bottom run's front
+            ReplayMedia.AlongBelt(loop, 4, 0.5f, moved);
+            Check(Math.Abs(moved[front * 10 + 1]) < 1e-4f && Math.Abs(moved[front * 10 + 2] - 0.5f) < 1e-4f, "rolling forwards runs a belt's bottom backwards");
+            ReplayMedia.AlongBelt(loop, 4, 6, moved);
+            Check(moved.Zip(loop, (m, l) => Math.Abs(m - l)).Max() < 1e-4f, "a whole loop brings every segment back");
+        }
+        Check(ReplayMedia.BeltCentre(Belt((1, 0), (-1, 0), (-1, 1), (1, 1)), 4) == (0, 0), "a belt's middle is the mean of its segments");
         Invalid(r => r.Meshes[0].Normals = new[] { 1f }, "truncated normals cannot enter native mesh upload");
         Invalid(r => r.Meshes[0].Uv = new[] { float.NaN, 0, 0, 0, 0, 0 }, "non-finite UVs are rejected");
         Invalid(r => r.Meshes[0].Submeshes.Add(new[] { 0, 1, 7 }), "submesh indices must reference stored vertices");

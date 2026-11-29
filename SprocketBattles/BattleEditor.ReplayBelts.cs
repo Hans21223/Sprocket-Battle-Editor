@@ -21,6 +21,9 @@ public sealed partial class BattleEditor
         internal GameObject[] Segments = Array.Empty<GameObject>();
         internal int Frame = -1;
         internal float[] Before = Array.Empty<float>(), After = Array.Empty<float>();
+        internal (float[] Forward, float[] Turn) Rolled; // how far its tank rolled, to run the segments on between frames
+        internal float Side; // how far right of the tank's centre the belt runs
+        internal (float X, float Z) Centre; // where its middle is kept against the hull
     }
     readonly List<(TrackBeltInstancedRenderer Renderer, bool Visible)> hiddenBelts = new();
     readonly List<BeltVisual> replayBelts = new();
@@ -203,9 +206,16 @@ public sealed partial class BattleEditor
     }
     void ReplayBeltMarkers(ReplayActor actor, GameObject root)
     {
+        if (actor.Belts.Count == 0) return;
+        var rolled = ReplayPoses.Rolled(actor.Keys, visualReplay?.Duration ?? 0);
+        float Speed(float t) => System.Numerics.Vector3.Distance(ReplayPoses.At(actor.Keys, t + 0.05f).Position, ReplayPoses.At(actor.Keys, t - 0.05f).Position) / 0.1f;
         foreach (var belt in actor.Belts)
         {
-            var visual = new BeltVisual { Data = belt, Segments = new GameObject[belt.Count] };
+            // A moving tank's belt was read a moment off its hull's pose: its middle is kept where it was with the tank
+            // slowest (past the first two frames, which a late-drawn belt fills in from later on).
+            var still = belt.Frames.Skip(belt.Frames.Count > 2 ? 2 : 0).MinBy(f => Speed(f.Time))!;
+            var centre = ReplayMedia.BeltCentre(DecodeBelt(belt, still), belt.Count);
+            var visual = new BeltVisual { Data = belt, Segments = new GameObject[belt.Count], Rolled = rolled, Centre = centre, Side = centre.X };
             for (int i = 0; i < belt.Count; i++)
             {
                 var segment = new GameObject("Replay track segment"); segment.transform.SetParent(root.transform, false);
@@ -223,25 +233,35 @@ public sealed partial class BattleEditor
         {
             var frames = visual.Data.Frames; int lo = 0, hi = frames.Count - 1;
             while (lo < hi) { int m = (lo + hi + 1) / 2; if (frames[m].Time <= time) lo = m; else hi = m - 1; }
-            var a = frames[lo]; var b = frames[Math.Min(lo + 1, frames.Count - 1)];
+            var a = frames[lo];
+            int count = visual.Data.Count;
             if (visual.Frame != lo)
             {
-                float[] Decode(ReplayBeltFrame f)
-                {
-                    var bytes = ReplayMedia.Unpack(f.Data, visual.Data.Count * 40); var floats = new float[bytes.Length / 4];
-                    Buffer.BlockCopy(bytes, 0, floats, 0, bytes.Length); return floats;
-                }
-                visual.Before = Decode(a); visual.After = ReferenceEquals(a, b) ? visual.Before : Decode(b); visual.Frame = lo;
+                visual.Before = DecodeBelt(visual.Data, a);
+                var (x, z) = ReplayMedia.BeltCentre(visual.Before, count);
+                for (int i = 0; i < count; i++) { visual.Before[i * 10] += visual.Centre.X - x; visual.Before[i * 10 + 2] += visual.Centre.Z - z; }
+                if (visual.After.Length != visual.Before.Length) visual.After = new float[visual.Before.Length];
+                visual.Frame = lo;
             }
-            float t = a.Visible == b.Visible && b.Time > a.Time ? Math.Clamp((time - a.Time) / (b.Time - a.Time), 0, 1) : 0;
+            // Between recorded frames the segments run on along their loop as far as their side of the tank rolled
+            // (as its wheels turn), not straight to where each was a tenth of a second later.
+            float rolled = ReplayPoses.RolledAt(visual.Rolled, time, visual.Side) - ReplayPoses.RolledAt(visual.Rolled, a.Time, visual.Side);
+            ReplayMedia.AlongBelt(visual.Before, count, rolled, visual.After);
+            var p = visual.After;
             for (int i = 0; i < visual.Segments.Length; i++)
             {
                 var segment = visual.Segments[i]; segment.SetActive(a.Visible); if (!a.Visible) continue;
-                int o = i * 10; var p = visual.Before; var q = visual.After;
-                segment.transform.localPosition = Vector3.Lerp(new Vector3(p[o], p[o+1], p[o+2]), new Vector3(q[o], q[o+1], q[o+2]), t);
-                segment.transform.localRotation = Quaternion.Slerp(new Quaternion(p[o+3], p[o+4], p[o+5], p[o+6]), new Quaternion(q[o+3], q[o+4], q[o+5], q[o+6]), t);
-                segment.transform.localScale = Vector3.Lerp(new Vector3(p[o+7], p[o+8], p[o+9]), new Vector3(q[o+7], q[o+8], q[o+9]), t);
+                int o = i * 10;
+                segment.transform.localPosition = new Vector3(p[o], p[o + 1], p[o + 2]);
+                segment.transform.localRotation = new Quaternion(p[o + 3], p[o + 4], p[o + 5], p[o + 6]);
+                segment.transform.localScale = new Vector3(p[o + 7], p[o + 8], p[o + 9]);
             }
         }
+    }
+
+    static float[] DecodeBelt(ReplayBelt belt, ReplayBeltFrame frame)
+    {
+        var bytes = ReplayMedia.Unpack(frame.Data, belt.Count * 40); var floats = new float[bytes.Length / 4];
+        Buffer.BlockCopy(bytes, 0, floats, 0, bytes.Length); return floats;
     }
 }

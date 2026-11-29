@@ -232,13 +232,17 @@ internal static class ReplayPoses
 
     /// A wheel's spin (degrees about the tank's right, within one turn) at `time`: how far its side of the tank rolled
     /// over its radius. `side` is how far right of the tank's centre it is: turning right, the left side rolls further.
-    internal static float WheelTurn((float[] Forward, float[] Turn) rolled, float time, float side, float radius)
+    internal static float WheelTurn((float[] Forward, float[] Turn) rolled, float time, float side, float radius) =>
+        RolledAt(rolled, time, side) / radius * (180 / MathF.PI) % 360;
+
+    /// How far the side of a tank `side` m right of its centre had rolled by `time` (m): turning right, the left rolls further.
+    internal static float RolledAt((float[] Forward, float[] Turn) rolled, float time, float side)
     {
         float at = Math.Clamp(time / RollStep, 0, rolled.Forward.Length - 1);
         int i = Math.Min((int)at, rolled.Forward.Length - 2); float f = at - i;
         float forward = rolled.Forward[i] + (rolled.Forward[i + 1] - rolled.Forward[i]) * f;
         float turn = rolled.Turn[i] + (rolled.Turn[i + 1] - rolled.Turn[i]) * f;
-        return (forward - side * turn) / radius * (180 / MathF.PI) % 360;
+        return forward - side * turn;
     }
 }
 
