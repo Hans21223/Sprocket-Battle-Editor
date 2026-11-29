@@ -48,10 +48,26 @@ public sealed partial class BattleEditor
             var data = new ReplayPart { Mesh = -1, Key = part.GUID };
             data.Keys.Add(ReplayKey(part.transform, tank.transform, 0, part.gameObject.activeInHierarchy)); c.Keys++;
             actor.Data.Parts.Add(data); actor.Parts.Add((part.transform, null, null, data)); c.Parts++;
-            foreach (var component in ReplayEach(part.Components))
-                if (component?.TryCast<TrackBelt>() is { } belt && !CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
         }
-        Trace.Write($"replay parts {actor.Data.Unit}: {actor.Data.Parts.Count} parts, {actor.Belts.Count} belts");
+        // The visible models, by their place in the renderer register (the same for the same design): on 0.2.57 these
+        // carry a turret's turn, which the parts' own transforms don't (a replay's turret stayed put).
+        int models = 0;
+        if (VehicleVisualGateway(tank)?.RendererRegister?.Groups is { } groups)
+        {
+            int index = -1;
+            foreach (var group in ReplayEach(groups))
+            {
+                index++;
+                if (group?.lods is not { } lods || lods.Length == 0 || lods[0]?.Renderer is not { } renderer) continue;
+                if (c.Parts >= ReplayData.MaxParts || c.Keys + 1 >= ReplayData.MaxKeys) { c.Data.Simplified = true; break; }
+                var data = new ReplayPart { Mesh = -1, Key = "g:" + index };
+                data.Keys.Add(ReplayKey(renderer.transform, tank.transform, 0, group.visible)); c.Keys++;
+                actor.Data.Parts.Add(data); actor.Parts.Add((renderer.transform, renderer, group, data)); c.Parts++; models++;
+            }
+        }
+        foreach (var belt in TankBelts(root))
+            if (!CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
+        Trace.Write($"replay parts {actor.Data.Unit}: {actor.Data.Parts.Count - models} parts, {models} models, {actor.Belts.Count} belts");
     }
 
     static IVehicleGateway? VehicleVisualGateway(VehicleBehaviour tank)

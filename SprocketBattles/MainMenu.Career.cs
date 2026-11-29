@@ -59,7 +59,7 @@ internal static partial class MainMenu
             return;
         }
         Ui.Picture(bar.TakeLeft(54).Inset(0, 2), FlagTexture(s.Company), crop: true);
-        Ui.Label(bar.TakeLeft(230), s.Company.Name, Ui.Heading + 2, Ui.Ink, bold: true);
+        Ui.Label(bar.TakeLeft(320), s.Company.Name, Ui.Heading, Ui.Ink, bold: true);
         bool attack = CareerRules.Due(s, weAttack: false);
         Ui.Tabs(bar.TakeLeft(620).Inset(0, -8), CareerTabNames.Select((t, i) => i == 1 && attack ? "Map · attack!" : t).ToList(), careerTab,
             i => { careerTab = i; careerNote = ""; });

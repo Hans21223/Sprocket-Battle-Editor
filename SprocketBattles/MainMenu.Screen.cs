@@ -24,7 +24,7 @@ internal static partial class MainMenu
         if (careerOpen) { CareerDraw(); return; }
         if (!menuOpen) return;
         var all = new Rect(0, 0, Ui.W, Ui.H);
-        Ui.Fill(all, new Color(0.03f, 0.032f, 0.03f, 0.97f), square: true, blocks: true);
+        Ui.Fill(all, new Color(0.03f, 0.032f, 0.03f, 1), square: true, blocks: true); // the game's own menu stays hidden under it
         Ui.Block(all);
         // The map in question behind everything, as the game's Scenarios screen shows its picture.
         if (BackdropMap() is { } backdrop) Ui.Picture(all, MapPicture(backdrop), new Color(0.8f, 0.8f, 0.8f, 1), crop: true);
@@ -420,11 +420,11 @@ internal static partial class MainMenu
         var s = Career.Load();
         if (s == null) { CareerSetup(new Rect(left.x, left.y, Ui.W - 80, left.height)); return; }
         var r = Column(left);
-        var flag = r.TakeTop(140);
-        Ui.Picture(flag.TakeLeft(210), FlagTexture(s.Company), crop: true);
-        Ui.Label(flag.TakeTop(36), s.Company.Name, Ui.Big, Ui.Ink, bold: true);
-        Ui.Label(flag.TakeTop(24), $"Designs for {s.Country.Name}", Ui.Body, Ui.Dim);
-        Ui.Label(flag, $"At war with {s.Enemy.Name}", Ui.Body, Ui.Dim);
+        Ui.Label(r.TakeTop(64), s.Company.Name, Ui.Big, Ui.Ink, bold: true, wrap: true); // a long name takes two lines
+        var flag = r.TakeTop(110);
+        Ui.Picture(flag.TakeLeft(165), FlagTexture(s.Company), crop: true);
+        Ui.Label(flag.TakeTop(44), $"Designs for {s.Country.Name}", Ui.Body, Ui.Dim, wrap: true);
+        Ui.Label(flag, $"At war with {s.Enemy.Name}", Ui.Body, Ui.Dim, wrap: true);
         r.TakeTop(6);
         int held = s.Sectors.Count(x => x.Ours);
         foreach (var (label, value) in new[] { ("Week", $"{s.Week} · {s.Today:d MMM yyyy}"), ("Funds", s.Credits.ToString("N0")),

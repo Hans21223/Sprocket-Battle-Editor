@@ -113,11 +113,29 @@ public sealed partial class BattleEditor
     {
         var tank = root.GetComponentInChildren<VehicleBehaviour>(true);
         var visualRoot = tank != null ? VehicleVisualGateway(tank)?.gameObject ?? root : root;
-        foreach (var part in visualRoot.GetComponentsInChildren<VehicleObject>(true))
-            foreach (var component in ReplayEach(part.Components))
-                if (component?.TryCast<TrackBelt>()?.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is { } renderer
-                    && !hiddenBelts.Any(b => b.Renderer.Pointer == renderer.Pointer))
-                { hiddenBelts.Add((renderer, renderer.visible)); renderer.visible = false; }
+        foreach (var belt in TankBelts(visualRoot))
+            if (belt.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is { } renderer && !hiddenBelts.Any(b => b.Renderer.Pointer == renderer.Pointer))
+            { hiddenBelts.Add((renderer, renderer.visible)); renderer.visible = false; }
+    }
+
+    /// A tank's track belts. On 0.2.57 they aren't in their parts' component lists (a recording found none), so they're
+    /// also looked for under the tank and among all belts by the part they belong to.
+    static List<TrackBelt> TankBelts(GameObject root)
+    {
+        var parts = new HashSet<IntPtr>();
+        var found = new List<TrackBelt>();
+        var seen = new HashSet<IntPtr>();
+        void Add(TrackBelt? belt) { if (belt != null && seen.Add(belt.Pointer)) found.Add(belt); }
+        foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
+        {
+            if (part == null) continue;
+            parts.Add(part.Pointer);
+            foreach (var component in ReplayEach(part.Components)) Add(component?.TryCast<TrackBelt>());
+        }
+        foreach (var belt in root.GetComponentsInChildren<TrackBelt>(true)) Add(belt);
+        foreach (var belt in UnityEngine.Object.FindObjectsOfType<TrackBelt>())
+            if (belt != null && belt.vehicleObject != null && parts.Contains(belt.vehicleObject.Pointer)) Add(belt);
+        return found;
     }
     void RestoreInstancedBelts()
     {

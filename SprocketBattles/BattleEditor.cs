@@ -102,6 +102,7 @@ public sealed partial class BattleEditor : MonoBehaviour
             foreach (var (renderer, _) in hiddenBelts) renderer.visible = false;
             foreach (var (source, _) in mutedNativeAudio) if (source != null && !source.mute) source.mute = true;
             Guard.Run("camera view preview", CameraPovTick);
+            Guard.Run("replay tanks", ReplayLiveHold);
         }
         Guard.Run("Battle Editor screen", DrawScreen);
     }

@@ -64,6 +64,17 @@ public sealed partial class BattleEditor
         catch (Exception ex) { Trace.Write($"replay open: {ex}"); Say("Couldn't open replay: " + ex.Message); }
     }
 
+    /// Every frame, late: the live tanks posed again (the game may set its own poses back each frame), and once per tank
+    /// the trace says if it did.
+    void ReplayLiveHold()
+    {
+        if (!editing || replayLive.Count == 0) return;
+        foreach (var (actor, (part, set)) in replayProbe)
+            if (part != null && Vector3.Distance(part.position, set) > 0.01f && replayDrifted.Add(actor))
+                Trace.Write($"replay {actor.Unit}: the game moved model '{part.name}' {Vector3.Distance(part.position, set):0.00} m back since it was posed; it's posed again every frame");
+        ReplayLiveAt(replayTime);
+    }
+
     /// Every frame: a version 4 replay's tanks looked for again, or its map opened again with them.
     void ReplayLiveTick()
     {
@@ -127,7 +138,7 @@ public sealed partial class BattleEditor
         StopReplayAudio();
         replayBelts.Clear();
         replayVisuals.Clear(); visualReplay = null;
-        replayLive.Clear(); replayShown.Clear(); replayLiveSince = Time.unscaledTime;
+        replayLive.Clear(); replayShown.Clear(); replayProbe.Clear(); replayLiveSince = Time.unscaledTime;
         foreach (var mesh in replayMeshes) if (mesh != null) Destroy(mesh);
         replayMeshes.Clear();
         foreach (var material in replayMaterials) if (material != null) Destroy(material);
@@ -230,7 +241,9 @@ public sealed partial class BattleEditor
 
     // ---------- version 4: the battle's own tanks, posed ----------
 
-    readonly List<(ReplayActor Actor, VehicleBehaviour Tank, List<(ReplayPart Data, Transform Part, Renderer[] Renderers)> Parts, Renderer[] All)> replayLive = new();
+    readonly List<(ReplayActor Actor, VehicleBehaviour Tank, List<(ReplayPart Data, Transform[] Parts, Renderer[] Renderers)> Parts, Renderer[] All)> replayLive = new();
+    readonly Dictionary<ReplayActor, (Transform Part, Vector3 Set)> replayProbe = new();
+    readonly HashSet<ReplayActor> replayDrifted = new();
     readonly Dictionary<object, bool> replayShown = new();
     BattleFile? relaunchReplay;
     float replayLiveRetry = -1, replayLiveSince;
@@ -250,18 +263,35 @@ public sealed partial class BattleEditor
     {
         if (replayLive.Any(l => l.Actor == actor)) return true;
         if (Battle.TankOf(actor.Unit) is not { } tank) return false;
+        // Stop & edit opens the replay in the battle it recorded, whose tanks the editor had hidden: shown again here.
+        if (hiddenRenderers.Count > 0) RestoreTanks();
         var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
         var byGuid = new Dictionary<string, VehicleObject>(StringComparer.Ordinal);
         foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
             if (part != null && !string.IsNullOrEmpty(part.GUID)) byGuid.TryAdd(part.GUID, part);
+        var groups = new List<(Transform[] Transforms, Renderer[] Renderers)>();
+        if (VehicleVisualGateway(tank)?.RendererRegister?.Groups is { } registered)
+            foreach (var group in ReplayEach(registered))
+            {
+                var renderers = new List<Renderer>();
+                if (group?.lods != null) foreach (var lod in group.lods) if (lod?.Renderer is { } r) renderers.Add(r);
+                if (group?.shadow?.Renderer is { } s) renderers.Add(s);
+                groups.Add((renderers.Select(r => r.transform).GroupBy(t => t.Pointer).Select(g => g.First()).ToArray(), renderers.ToArray()));
+            }
         int Depth(Transform t) { int d = 0; for (var p = t.parent; p != null; p = p.parent) d++; return d; }
-        var parts = actor.Parts.Where(p => p.Key != null && byGuid.ContainsKey(p.Key))
-            .Select(p => (Data: p, Part: byGuid[p.Key!].transform, Renderers: (Renderer[])byGuid[p.Key!].GetComponentsInChildren<Renderer>(true)))
-            .OrderBy(p => Depth(p.Part)).ToList();
-        foreach (var body in root.GetComponentsInChildren<Rigidbody>(true)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; }
-        HideInstancedBelts(root);
+        var objects = actor.Parts.Where(p => p.Key != null && byGuid.ContainsKey(p.Key))
+            .Select(p => (Data: p, Parts: new[] { byGuid[p.Key!].transform }, Renderers: (Renderer[])byGuid[p.Key!].GetComponentsInChildren<Renderer>(true)))
+            .OrderBy(p => Depth(p.Parts[0]));
+        // The models last, so their recorded poses hold whatever their parents did.
+        var models = actor.Parts.Where(p => p.Key is { } key && key.StartsWith("g:") && int.TryParse(key[2..], out int g) && g >= 0 && g < groups.Count)
+            .Select(p => (Data: p, Parts: groups[int.Parse(p.Key![2..])].Transforms, Renderers: groups[int.Parse(p.Key![2..])].Renderers));
+        var parts = objects.Concat(models).ToList();
+        int bodies = 0;
+        foreach (var body in root.GetComponentsInChildren<Rigidbody>(true)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; bodies++; }
+        if (actor.Belts.Count > 0) HideInstancedBelts(root); // the recorded belts show instead
         replayLive.Add((actor, tank, parts, VehicleVisualRenderers(root).ToArray()));
-        if (parts.Count < actor.Parts.Count) Trace.Write($"replay {actor.Unit}: {actor.Parts.Count - parts.Count} recorded parts aren't on its design now");
+        Trace.Write($"replay {actor.Unit}: posing {parts.Count} of {actor.Parts.Count} recorded parts ({groups.Count} models on the tank), {bodies} bodies held, "
+            + $"{actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
         return true;
     }
 
@@ -286,11 +316,15 @@ public sealed partial class BattleEditor
             // Not there yet, or gone: every renderer; its parts' own visibility is set again after it shows.
             if (Show(actor, all, pose.Visible)) foreach (var (data, _, _) in parts) replayShown.Remove(data);
             if (!pose.Visible) continue;
-            foreach (var (data, part, renderers) in parts)
+            foreach (var (data, transforms, renderers) in parts)
             {
-                if (part == null) continue;
                 var p = ReplayPoses.At(data.Keys, time);
-                part.SetPositionAndRotation(at + rotation * V(p.Position), rotation * Q(p.Rotation));
+                var world = at + rotation * V(p.Position);
+                foreach (var part in transforms) if (part != null) part.SetPositionAndRotation(world, rotation * Q(p.Rotation));
+                if (!replayProbe.ContainsKey(actor) && data.Key?.StartsWith("g:") == true && transforms.Length > 0 && transforms[0] != null)
+                    replayProbe[actor] = (transforms[0], world);
+                else if (replayProbe.TryGetValue(actor, out var probe) && transforms.Length > 0 && probe.Part == transforms[0])
+                    replayProbe[actor] = (probe.Part, world);
                 Show(data, renderers, p.Visible);
             }
         }
