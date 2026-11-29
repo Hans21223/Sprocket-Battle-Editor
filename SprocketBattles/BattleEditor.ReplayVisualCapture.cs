@@ -24,23 +24,6 @@ public sealed partial class BattleEditor
     {
         var tank = actor.Tank;
         var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
-        int? Geometry(Mesh mesh) // a belt segment's mesh, kept once for every belt using it
-        {
-            if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > 65535 || mesh.subMeshCount > 64) return null;
-            if (c.Meshes.TryGetValue(mesh.Pointer, out int index)) return index;
-            var geometry = ReadReplayMesh(mesh);
-            if (geometry.Triangles.Length == 0) return null;
-            string identity = ReplayGeometry.Identity(geometry);
-            if (!c.Geometry.TryGetValue(identity, out index))
-            {
-                int count = geometry.Vertices.Length / 3;
-                if (c.Vertices + count > ReplayData.MaxVertices) return null;
-                index = c.Data.Meshes.Count;
-                c.Data.Meshes.Add(geometry); c.Geometry.Add(identity, index); c.Vertices += count;
-            }
-            c.Meshes[mesh.Pointer] = index;
-            return index;
-        }
         // The wheels' spin is worked out on playback from how far the tank rolled.
         var wheels = new Dictionary<IntPtr, float>();
         foreach (var (wheel, size) in TankWheels(root)) wheels[wheel.Pointer] = size;
@@ -53,15 +36,35 @@ public sealed partial class BattleEditor
             actor.Joints.Add(new CapturedJoint { Transform = t, Key = place, Position = p, Rotation = q, Radius = radius, Checked = at,
                 Hot = radius > 0 || t.GetComponent<Rigidbody>() != null || t.GetComponent<VehicleObject>() != null });
         }
-        var belts = TankBeltRenderers(root);
-        foreach (var (renderer, belt) in belts)
-            if (!CaptureInstancedBelt(c, actor, renderer, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
-        if (belts.Count == 0)
+        // A battle's first moments draw no tracks: a belt that hasn't drawn yet is tried again each sample.
+        actor.PendingBelts.AddRange(TankBeltRenderers(root));
+        if (actor.PendingBelts.Count == 0)
             Trace.Write("replay belts: none drawn instanced; its tracks' belt renderers: " + string.Join(", ", root.GetComponentsInChildren<TrackAssembly>(true)
                 .Select(t => t?.Controller is not { } controller ? "no controller" : controller.BeltRenderer is not { } drawn ? "none"
                     : drawn.TryCast<Il2CppSystem.Object>()?.GetIl2CppType()?.Name ?? "?")));
+        CaptureBelts(c, actor);
         Trace.Write($"replay parts {actor.Data.Unit}: {actor.Joints.Count} transforms watched ({actor.Joints.Count(j => j.Hot)} every sample), "
-            + $"{wheels.Count} wheels, {actor.Belts.Count} belts, exhaust smoke {(actor.Exhaust is { } e && e.Effect.HasFloat(e.Rate) ? "found" : "not found")}");
+            + $"{wheels.Count} wheels, {actor.Belts.Count} belts ({actor.PendingBelts.Count} not drawn yet), "
+            + $"exhaust smoke {(actor.Exhaust is { } e && e.Effect.HasFloat(e.Rate) ? "found" : "not found")}");
+    }
+
+    /// A belt segment's mesh, kept once for every belt using it.
+    static int? BeltGeometry(Capture c, Mesh mesh)
+    {
+        if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > 65535 || mesh.subMeshCount > 64) return null;
+        if (c.Meshes.TryGetValue(mesh.Pointer, out int index)) return index;
+        var geometry = ReadReplayMesh(mesh);
+        if (geometry.Triangles.Length == 0) return null;
+        string identity = ReplayGeometry.Identity(geometry);
+        if (!c.Geometry.TryGetValue(identity, out index))
+        {
+            int count = geometry.Vertices.Length / 3;
+            if (c.Vertices + count > ReplayData.MaxVertices) return null;
+            index = c.Data.Meshes.Count;
+            c.Data.Meshes.Add(geometry); c.Geometry.Add(identity, index); c.Vertices += count;
+        }
+        c.Meshes[mesh.Pointer] = index;
+        return index;
     }
 
     /// The tank's wheels by the game's tracks, with their radius.

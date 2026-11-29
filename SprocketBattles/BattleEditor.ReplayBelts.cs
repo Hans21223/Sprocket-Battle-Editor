@@ -25,13 +25,28 @@ public sealed partial class BattleEditor
     readonly List<(TrackBeltInstancedRenderer Renderer, bool Visible)> hiddenBelts = new();
     readonly List<BeltVisual> replayBelts = new();
 
-    bool CaptureInstancedBelt(Capture c, CapturedActor actor, TrackBeltInstancedRenderer renderer, TrackBelt? belt, Func<Mesh, int?> geometry)
+    /// The tank's belts that hadn't drawn yet, tried again.
+    void CaptureBelts(Capture c, CapturedActor actor)
+    {
+        for (int i = actor.PendingBelts.Count - 1; i >= 0; i--)
+        {
+            var (renderer, belt) = actor.PendingBelts[i];
+            if (CaptureInstancedBelt(c, actor, renderer, belt) is not { } done) continue;
+            actor.PendingBelts.RemoveAt(i);
+            if (!done) c.Data.Simplified = true;
+        }
+    }
+
+    /// A belt's segments recorded from its instanced renderer: true when kept, false when it can't be, null when the
+    /// renderer hasn't drawn yet.
+    bool? CaptureInstancedBelt(Capture c, CapturedActor actor, TrackBeltInstancedRenderer renderer, TrackBelt? belt)
     {
         try
         {
-            if (renderer._transformBuffers is not { } buffers || renderer._variantCountCache is not { } counts)
-            { Trace.Write("replay belt: its renderer has drawn nothing yet"); return false; }
+            if (renderer._transformBuffers is not { } buffers || renderer._variantCountCache is not { } counts
+                || !Enumerable.Range(0, Math.Min(buffers.Length, counts.Length)).Any(v => counts[v] > 0 && buffers[v] != null)) return null;
             bool local = BeltIsLocal(actor, renderer, buffers);
+            string? shader = null;
             for (int variant = 0; variant < Math.Min(buffers.Length, counts.Length); variant++)
             {
                 int count = counts[variant];
@@ -40,16 +55,21 @@ public sealed partial class BattleEditor
                 { c.Data.Simplified = true; continue; }
                 Mesh? mesh = null; int? index = null;
                 for (int lod = 0; lod < renderer.lodCount; lod++)
-                    if ((mesh = renderer.GetMeshForLOD(variant, lod)) != null && (index = geometry(mesh)) != null) break;
+                    if ((mesh = renderer.GetMeshForLOD(variant, lod)) != null && (index = BeltGeometry(c, mesh)) != null) break;
                 if (index == null) { c.Data.Simplified = true; continue; }
                 var data = new ReplayBelt { Count = count, Mesh = index.Value,
                     Surface = CaptureSurface(c, belt?.segmentMaterialOverride?.Material ?? belt?.segmentMaterial?.Material ?? renderer.material) };
+                // Without the game's belt part only the renderer's own material is known, which may draw from the game's
+                // instance buffer: a replay's plain segments take the lit shader, with its colour and texture.
+                if (belt == null && c.Data.Surfaces[data.Surface] is { Shader: not "HDRP/Lit" } surface)
+                { shader = surface.Shader; surface.Shader = "HDRP/Lit"; surface.Keywords = Array.Empty<string>(); }
                 var captured = new CapturedBelt { Belt = belt, Renderer = renderer, Variant = variant, Data = data, Local = local };
                 CaptureBeltFrame(c, actor, captured, 0, true);
                 if (data.Frames.Count == 0) { c.Data.Simplified = true; continue; }
                 actor.Data.Belts.Add(data); actor.Belts.Add(captured);
             }
-            Trace.Write($"replay belts {actor.Data.Unit}: {actor.Data.Belts.Sum(b => b.Count)} instanced segments{(local ? ", kept by their track" : "")}");
+            Trace.Write($"replay belts {actor.Data.Unit}: {actor.Data.Belts.Sum(b => b.Count)} instanced segments{(local ? ", kept by their track" : "")}"
+                + (shader != null ? $", shown lit (the game's shader '{shader}')" : ""));
             return true; // Editor segment renderers are inactive proxies when the instanced renderer owns the belt.
         }
         catch (Exception ex) { c.Data.Simplified = true; Trace.Write("replay instanced belt: " + ex.Message); return false; }

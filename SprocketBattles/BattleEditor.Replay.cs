@@ -35,6 +35,7 @@ public sealed partial class BattleEditor
         internal ReplayActor Data = new();
         internal readonly List<CapturedJoint> Joints = new();
         internal readonly List<CapturedBelt> Belts = new();
+        internal readonly List<(Sprocket.ContinuousTracks.Instanced.TrackBeltInstancedRenderer Renderer, Sprocket.Vehicles.Tracks.Belts.TrackBelt? Belt)> PendingBelts = new();
         internal (UnityEngine.VFX.VisualEffect Effect, int Rate, int Richness)? Exhaust;
     }
     /// A transform under a recorded tank, watched for the game moving it (its local pose): a turret, a gun, a wheel's or
@@ -180,6 +181,7 @@ public sealed partial class BattleEditor
                     && (Math.Abs(rate - smoke[^1].Rate) > 0.05f * Math.Max(1, Math.Abs(smoke[^1].Rate)) || Math.Abs(dark - smoke[^1].Richness) > 0.05f))
                 { smoke.Add(new ReplaySmokeKey { Time = at, Rate = rate, Richness = dark }); c.Keys++; }
             }
+            if (alive && actor.PendingBelts.Count > 0) CaptureBelts(c, actor);
             foreach (var belt in actor.Belts) CaptureBeltFrame(c, actor, belt, at, alive);
         }
         c.Samples++;
@@ -240,7 +242,8 @@ public sealed partial class BattleEditor
             try { ReplaySummary.Write(path, c.Recording); }
             catch (Exception ex) { Trace.Write($"replay list metadata: {ex.Message}"); }
             Trace.Write($"replay: saved {path}, {c.Data.Duration:0.0} s, {c.Keys} pose samples, {c.Data.Actors.Sum(a => a.Belts.Sum(b => b.Count))} track segments, {c.Data.Sounds.Count} sounds, {c.Data.Surfaces.Count} materials, "
-                + $"{c.Data.Actors.Sum(a => a.Parts.Count)} moving parts, {c.Data.Effects.Count} gun flashes, {c.Data.Actors.Sum(a => a.Smoke.Count)} smoke keys");
+                + $"{c.Data.Actors.Sum(a => a.Parts.Count)} moving parts, {c.Data.Effects.Count} gun flashes, {c.Data.Actors.Sum(a => a.Smoke.Count)} smoke keys, "
+                + $"{c.Actors.Sum(a => a.PendingBelts.Count)} belts never drawn");
             if (edit && Battle.Mode is { } mode && mode.GetInstanceID() == c.Owner && mode.gameObject.scene.handle == c.Scene)
             {
                 Enter(mode);
