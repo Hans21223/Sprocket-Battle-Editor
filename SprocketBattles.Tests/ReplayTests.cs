@@ -50,7 +50,15 @@ internal static class ReplayTests
         Invalid(r => r.Actors[0].Parts[0].Mesh = 1, "parts must reference a captured mesh");
         Invalid(r => r.Meshes[0].Triangles[2] = 9, "mesh indices cannot address outside vertex storage");
         Invalid(r => r.Duration = ReplayData.MaxSeconds + 1, "recording duration is bounded");
-        Invalid(r => r.VisualVersion = 4, "unknown visual formats are rejected before playback");
+        Invalid(r => r.VisualVersion = 5, "unknown visual formats are rejected before playback");
+        Invalid(r => { r.VisualVersion = 4; r.Actors[0].Parts[0].Key = "guid"; }, "a live tank's part has no mesh of its own");
+        Invalid(r => { r.Actors[0].Parts[0].Key = ""; r.Actors[0].Parts[0].Mesh = -1; }, "a live tank's part names which part it poses");
+        var live = Recording().Battle.Cinema!.Replay!;
+        live.VisualVersion = 4; live.Actors[0].Parts[0].Key = "0b6f0a6e-plate"; live.Actors[0].Parts[0].Mesh = -1;
+        Check(live.Check(new[] { "u1" }) == null, "a version 4 part poses the live tank's own part by its GUID");
+        Check(ReplayPoses.OnTheWay(Key(0, 0), Key(1, 1), Key(2, 2)), "a key on the straight way between two others is left out");
+        Check(!ReplayPoses.OnTheWay(Key(0, 0), Key(1, 1.5f), Key(2, 2)), "a key off the way stays");
+        Check(!ReplayPoses.OnTheWay(Key(0, 0), Key(1, 1, visible: false), Key(2, 2)), "a hidden key between shown ones stays");
         Invalid(r => r.Meshes[0].Normals = new[] { 1f }, "truncated normals cannot enter native mesh upload");
         Invalid(r => r.Meshes[0].Uv = new[] { float.NaN, 0, 0, 0, 0, 0 }, "non-finite UVs are rejected");
         Invalid(r => r.Meshes[0].Submeshes.Add(new[] { 0, 1, 7 }), "submesh indices must reference stored vertices");

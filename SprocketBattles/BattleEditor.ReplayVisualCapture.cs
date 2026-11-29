@@ -16,104 +16,42 @@ public sealed partial class BattleEditor
         for (int i = 0; i < count; i++) yield return list[i];
     }
 
-    void CaptureVisuals(Capture c, CapturedActor actor)
+    /// Version 4: the tank's own parts (each VehicleObject, by its GUID) posed relative to the tank, and its track belts'
+    /// segments. No models are copied: a replay spawns the same designs again and poses them, so every plate, paint
+    /// layer and decal is the game's own (copied models were capped, and decals were never copied at all).
+    void CapturePoses(Capture c, CapturedActor actor)
     {
         var tank = actor.Tank;
-        var gateway = VehicleVisualGateway(tank);
-        var root = gateway?.gameObject ?? tank.gameObject;
-        var seen = new HashSet<IntPtr>();
-        var ignored = new HashSet<IntPtr>();
-        string design = Files.Absolute(c.Recording.Battle.Units.First(u => u.Id == actor.Data.Unit).Blueprint);
-        int used = 0, allowance = ReplayGeometry.ActorAllowance(c.Recording.Battle.Units
-            .Select(u => Files.Absolute(u.Blueprint)).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        int? Geometry(Mesh mesh, bool temporary = false)
+        var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        int? Geometry(Mesh mesh) // a belt segment's mesh, kept once for every belt using it
         {
-            if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > allowance || mesh.subMeshCount > 64) return null;
-            if (c.Meshes.TryGetValue(mesh.Pointer, out int index) && !temporary) return index;
+            if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > 65535 || mesh.subMeshCount > 64) return null;
+            if (c.Meshes.TryGetValue(mesh.Pointer, out int index)) return index;
             var geometry = ReadReplayMesh(mesh);
             if (geometry.Triangles.Length == 0) return null;
             string identity = ReplayGeometry.Identity(geometry);
             if (!c.Geometry.TryGetValue(identity, out index))
             {
                 int count = geometry.Vertices.Length / 3;
-                c.DesignVertices.TryGetValue(design, out int designVertices);
-                if (designVertices + count > allowance || c.Vertices + count > ReplayData.MaxVertices) return null;
-                int bytes = JsonSerializer.SerializeToUtf8Bytes(geometry).Length;
-                if (c.VisualBytes + bytes > 64 * 1024 * 1024) return null;
+                if (c.Vertices + count > ReplayData.MaxVertices) return null;
                 index = c.Data.Meshes.Count;
-                c.Data.Meshes.Add(geometry); c.Geometry.Add(identity, index);
-                used += count; c.Vertices += count; c.DesignVertices[design] = designVertices + count; c.VisualBytes += bytes;
+                c.Data.Meshes.Add(geometry); c.Geometry.Add(identity, index); c.Vertices += count;
             }
-            if (!temporary) c.Meshes[mesh.Pointer] = index;
+            c.Meshes[mesh.Pointer] = index;
             return index;
         }
-        bool Add(Renderer renderer, VehicleRendererGroup? group, Il2CppReferenceArray<VehicleMaterial>? originals)
-        {
-            if (seen.Contains(renderer.Pointer) || renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly) return false;
-            if (c.Parts >= ReplayData.MaxParts || c.Keys + 1 >= ReplayData.MaxKeys) { c.Data.Simplified = true; return false; }
-            Mesh? baked = null;
-            try
-            {
-                Mesh? mesh = null;
-                if (renderer.TryCast<MeshRenderer>() != null) mesh = renderer.GetComponent<MeshFilter>()?.sharedMesh;
-                else if (renderer.TryCast<SkinnedMeshRenderer>() is { } skin)
-                { baked = new Mesh(); skin.BakeMesh(baked, false); mesh = baked; }
-                if (mesh == null || Geometry(mesh, baked != null) is not { } index) return false;
-                var part = new ReplayPart { Mesh = index };
-                var native = renderer.sharedMaterials;
-                for (int sub = 0; sub < c.Data.Meshes[index].Submeshes.Count; sub++)
-                {
-                    // The renderer's mapped material contains the final paint shader/tint. Its asset material is only a fallback.
-                    var material = sub < native.Length ? native[sub] : null;
-                    material ??= originals != null && sub < originals.Length ? originals[sub]?.Material : null;
-                    part.Surfaces.Add(CaptureSurface(c, material, renderer, sub));
-                }
-                part.Colour = c.Data.Surfaces[part.Surfaces[0]].Colour;
-                part.Keys.Add(ReplayKey(renderer.transform, tank.transform, 0, true)); c.Keys++;
-                actor.Data.Parts.Add(part); actor.Parts.Add((renderer.transform, renderer, group, part));
-                c.Parts++; seen.Add(renderer.Pointer);
-                return true;
-            }
-            catch (Exception ex)
-            { Trace.Write($"replay visual '{renderer.name}': {ex.Message}"); return false; }
-            finally { if (baked != null) Destroy(baked); }
-        }
-
-        // The register owns the actual plate models, their native materials and LODs.
-        // Collider geometry and shadow proxies are never substitutes for those visible models.
-        if (gateway?.RendererRegister?.Groups is { } groups)
-            foreach (var group in ReplayEach(groups))
-            {
-                if (group == null) continue;
-                if (group.shadow?.Renderer is { } shadow) ignored.Add(shadow.Pointer);
-                if (group.lods is not { } lods) continue;
-                foreach (var lod in lods) if (lod?.Renderer is { } renderer) ignored.Add(renderer.Pointer);
-                if (!group.visible) continue;
-                bool added = false;
-                // Prefer the detailed model, falling back to a lower LOD within this actor's allowance.
-                foreach (var lod in lods)
-                    if (lod?.Renderer is { } renderer && Add(renderer, group, group.Materials)) { added = true; break; }
-                if (!added) c.Data.Simplified = true;
-            }
-        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
-            if (!ignored.Contains(renderer.Pointer) && !seen.Contains(renderer.Pointer)
-                && renderer.enabled && renderer.gameObject.activeInHierarchy
-                && renderer.shadowCastingMode != ShadowCastingMode.ShadowsOnly
-                && (renderer.TryCast<MeshRenderer>() != null || renderer.TryCast<SkinnedMeshRenderer>() != null)
-                && !Add(renderer, null, null)) c.Data.Simplified = true;
-        // Native track segment models can live outside the vehicle's transform hierarchy.
         foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
+        {
+            if (part == null || string.IsNullOrEmpty(part.GUID) || !known.Add(part.GUID)) continue; // found again by its GUID only
+            if (c.Parts >= ReplayData.MaxParts || c.Keys + 1 >= ReplayData.MaxKeys) { c.Data.Simplified = true; break; }
+            var data = new ReplayPart { Mesh = -1, Key = part.GUID };
+            data.Keys.Add(ReplayKey(part.transform, tank.transform, 0, part.gameObject.activeInHierarchy)); c.Keys++;
+            actor.Data.Parts.Add(data); actor.Parts.Add((part.transform, null, null, data)); c.Parts++;
             foreach (var component in ReplayEach(part.Components))
-                if (component?.TryCast<TrackBelt>() is { } belt)
-                {
-                    if (CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) continue;
-                    if (belt.segmentModels is not { } segments) continue;
-                    foreach (var segment in segments)
-                        if (segment?.renderer is { } renderer && !ignored.Contains(renderer.Pointer)
-                            && !seen.Contains(renderer.Pointer) && renderer.enabled
-                            && !Add(renderer, null, null)) c.Data.Simplified = true;
-                }
-        Trace.Write($"replay visual {actor.Data.Unit}: {actor.Data.Parts.Count} parts, {used} new vertices, {allowance} allowance");
+                if (component?.TryCast<TrackBelt>() is { } belt && !CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
+        }
+        Trace.Write($"replay parts {actor.Data.Unit}: {actor.Data.Parts.Count} parts, {actor.Belts.Count} belts");
     }
 
     static IVehicleGateway? VehicleVisualGateway(VehicleBehaviour tank)

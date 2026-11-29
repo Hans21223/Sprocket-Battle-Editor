@@ -162,7 +162,7 @@ internal static class Menu
         {
             config.MapName = l.Map;
             string? error = l.Pick ? Battle.PreparePick(config.Teams, l.File!)
-                          : l.Play && l.File != null ? Battle.Prepare(config.Teams, l.File) : Battle.FillEmpty(config.Teams);
+                          : l.File != null && (l.Play || l.File.Cinema?.Replay is { VisualVersion: >= 4 }) ? Battle.Prepare(config.Teams, l.File) : Battle.FillEmpty(config.Teams);
             if (error == null && l.Pick && l.RestorePicks != null)
             {
                 error = Battle.RestorePicks(config.Teams[0], l.RestorePicks);

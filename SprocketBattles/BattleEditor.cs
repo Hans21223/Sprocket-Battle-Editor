@@ -138,6 +138,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         Guard.Run("cinematic", CinemaTick);
         Guard.Run("menu", MenuLaunch);
         Guard.Run("replay recording", ReplayTick);
+        Guard.Run("replay tanks", ReplayLiveTick);
         if (pausing >= 0 && !editing && !commanding)
         {
             // Left with Esc: the battle stays still under the pause menu; if no pause menu came, it goes on as before.
@@ -310,7 +311,9 @@ public sealed partial class BattleEditor : MonoBehaviour
         // Its bodies and colliders stay at their native poses while the frozen map shows only the editor's markers.
         var tanks = Battle.Tanks(mode);
         topView = TopView(tanks.Select(t => t.transform.position).ToList(), view!.transform.position);
-        foreach (var t in tanks)
+        // A version 4 replay's own tanks stay visible: the replay poses them (ReplayLiveAt).
+        bool replayTanks = (Menu.Opening ?? file).Cinema?.Replay is { VisualVersion: >= 4 };
+        if (!replayTanks) foreach (var t in tanks)
         {
             HideInstancedBelts(t);
             foreach (var renderer in VehicleVisualRenderers(t))

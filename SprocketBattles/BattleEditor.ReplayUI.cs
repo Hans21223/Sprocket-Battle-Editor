@@ -1,3 +1,4 @@
+using Sprocket.Vehicles;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -51,16 +52,29 @@ public sealed partial class BattleEditor
         try
         {
             var replay = ReplayRecording.Read(path);
-            if (string.Equals(replay.Battle.Map, map, StringComparison.OrdinalIgnoreCase)) LoadReplay(replay);
+            if (replay.Battle.Cinema!.Replay!.VisualVersion < 4 && string.Equals(replay.Battle.Map, map, StringComparison.OrdinalIgnoreCase)) LoadReplay(replay);
             else
             {
                 // Finish the native return before launching the replay's map. Never invoke a stale menu delegate.
-                replayToOpen = replay.Battle;
+                replayToOpen = replay.Battle.Cinema!.Replay!.VisualVersion >= 4 ? ReplayLaunch(replay.Battle) : replay.Battle;
                 if (!ReturnToMainMenu()) { replayToOpen = null; return; }
                 replayList = null;
             }
         }
         catch (Exception ex) { Trace.Write($"replay open: {ex}"); Say("Couldn't open replay: " + ex.Message); }
+    }
+
+    /// Every frame: a version 4 replay's tanks looked for again, or its map opened again with them.
+    void ReplayLiveTick()
+    {
+        if (relaunchReplay is { } opening)
+        {
+            relaunchReplay = null;
+            replayToOpen = opening;
+            if (!ReturnToMainMenu()) replayToOpen = null;
+            return;
+        }
+        if (replayLiveRetry > 0 && Time.unscaledTime >= replayLiveRetry && editing) { replayLiveRetry = -1; Rebuild(); }
     }
 
     void ReplayMenuTick()
@@ -113,6 +127,7 @@ public sealed partial class BattleEditor
         StopReplayAudio();
         replayBelts.Clear();
         replayVisuals.Clear(); visualReplay = null;
+        replayLive.Clear(); replayShown.Clear(); replayLiveSince = Time.unscaledTime;
         foreach (var mesh in replayMeshes) if (mesh != null) Destroy(mesh);
         replayMeshes.Clear();
         foreach (var material in replayMaterials) if (material != null) Destroy(material);
@@ -164,6 +179,7 @@ public sealed partial class BattleEditor
             }
             foreach (var surface in replay.Surfaces) replayMaterials.Add(ReplayMaterial(surface));
         }
+        bool missing = false;
         foreach (var actor in replay.Actors)
         {
             var unit = file.Units.FirstOrDefault(u => u.Id == actor.Unit);
@@ -171,7 +187,14 @@ public sealed partial class BattleEditor
             var root = new GameObject("Replay tank " + actor.Unit);
             markers.Add((unit, root));
             var parts = new List<(ReplayPart Data, GameObject Object)>();
-            foreach (var part in actor.Parts)
+            if (replay.VisualVersion >= 4)
+            {
+                // The battle's own tank, picked by an invisible box the size of a tank; its parts are posed in ReplayAt.
+                var pick = root.AddComponent<BoxCollider>(); pick.center = new Vector3(0, 1.1f, 0); pick.size = new Vector3(3.4f, 2.4f, 7f);
+                pickable[root.Pointer] = new Hit(unit, Part.Body, 0);
+                missing |= !LiveTank(actor);
+            }
+            else foreach (var part in actor.Parts)
             {
                 var o = new GameObject("Replay visual part"); o.transform.SetParent(root.transform, false);
                 o.AddComponent<MeshFilter>().sharedMesh = replayMeshes[part.Mesh];
@@ -194,8 +217,83 @@ public sealed partial class BattleEditor
             replayVisuals.Add((actor, root, parts));
             ReplayBeltMarkers(actor, root);
         }
+        // A version 4 replay needs its own tanks in the battle: its map is opened again with them (or, while this
+        // battle's tanks are still being placed, they're looked for again shortly).
+        if (missing)
+        {
+            if (string.Equals(Battle.Playing?.Name, file.Name, StringComparison.Ordinal) && Time.unscaledTime - replayLiveSince < 20) replayLiveRetry = Time.unscaledTime + 0.5f;
+            else if (relaunchReplay == null) { relaunchReplay = ReplayLaunch(file); Say("Opening the replay's map with its tanks..."); }
+        }
         ReplayAt(scrub);
         return true;
+    }
+
+    // ---------- version 4: the battle's own tanks, posed ----------
+
+    readonly List<(ReplayActor Actor, VehicleBehaviour Tank, List<(ReplayPart Data, Transform Part, Renderer[] Renderers)> Parts, Renderer[] All)> replayLive = new();
+    readonly Dictionary<object, bool> replayShown = new();
+    BattleFile? relaunchReplay;
+    float replayLiveRetry = -1, replayLiveSince;
+
+    /// The copy a version 4 replay's map is opened with: every recorded tank spawned, nothing ordered, no rules.
+    static BattleFile ReplayLaunch(BattleFile replay)
+    {
+        var copy = BattleFile.FromJson(replay.ToJson());
+        copy.Mission = null;
+        foreach (var unit in copy.Units) { unit.ClearPath(); unit.SetTarget(null); unit.Reserve = false; unit.Pick = false; unit.AtSpawn = false; }
+        return copy;
+    }
+
+    /// Finds the battle's tank for a recorded one, its parts by GUID (parents first), its bodies held still and its
+    /// own belts hidden (the recorded ones show). False if that tank isn't in this battle.
+    bool LiveTank(ReplayActor actor)
+    {
+        if (replayLive.Any(l => l.Actor == actor)) return true;
+        if (Battle.TankOf(actor.Unit) is not { } tank) return false;
+        var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
+        var byGuid = new Dictionary<string, VehicleObject>(StringComparer.Ordinal);
+        foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
+            if (part != null && !string.IsNullOrEmpty(part.GUID)) byGuid.TryAdd(part.GUID, part);
+        int Depth(Transform t) { int d = 0; for (var p = t.parent; p != null; p = p.parent) d++; return d; }
+        var parts = actor.Parts.Where(p => p.Key != null && byGuid.ContainsKey(p.Key))
+            .Select(p => (Data: p, Part: byGuid[p.Key!].transform, Renderers: (Renderer[])byGuid[p.Key!].GetComponentsInChildren<Renderer>(true)))
+            .OrderBy(p => Depth(p.Part)).ToList();
+        foreach (var body in root.GetComponentsInChildren<Rigidbody>(true)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; }
+        HideInstancedBelts(root);
+        replayLive.Add((actor, tank, parts, VehicleVisualRenderers(root).ToArray()));
+        if (parts.Count < actor.Parts.Count) Trace.Write($"replay {actor.Unit}: {actor.Parts.Count - parts.Count} recorded parts aren't on its design now");
+        return true;
+    }
+
+    /// Every live tank posed at `time`: its body, then each part (parents first) from its pose relative to the tank.
+    void ReplayLiveAt(float time)
+    {
+        static Vector3 V(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);
+        static Quaternion Q(System.Numerics.Quaternion q) => new(q.X, q.Y, q.Z, q.W);
+        bool Show(object key, Renderer[] renderers, bool visible)
+        {
+            if (replayShown.TryGetValue(key, out bool was) && was == visible) return false;
+            replayShown[key] = visible;
+            foreach (var r in renderers) if (r != null) r.forceRenderingOff = !visible;
+            return true;
+        }
+        foreach (var (actor, tank, parts, all) in replayLive)
+        {
+            if (tank == null) continue;
+            var pose = ReplayPoses.At(actor.Keys, time);
+            var at = V(pose.Position); var rotation = Q(pose.Rotation);
+            tank.transform.SetPositionAndRotation(at, rotation);
+            // Not there yet, or gone: every renderer; its parts' own visibility is set again after it shows.
+            if (Show(actor, all, pose.Visible)) foreach (var (data, _, _) in parts) replayShown.Remove(data);
+            if (!pose.Visible) continue;
+            foreach (var (data, part, renderers) in parts)
+            {
+                if (part == null) continue;
+                var p = ReplayPoses.At(data.Keys, time);
+                part.SetPositionAndRotation(at + rotation * V(p.Position), rotation * Q(p.Rotation));
+                Show(data, renderers, p.Visible);
+            }
+        }
     }
 
     Material ReplayMaterial(ReplaySurface surface)
@@ -231,6 +329,7 @@ public sealed partial class BattleEditor
             ApplyPose(root, ReplayPoses.At(actor.Keys, time), local: false);
             foreach (var (data, o) in parts) ApplyPose(o, ReplayPoses.At(data.Keys, time), local: true);
         }
+        ReplayLiveAt(time);
         ReplayBeltsAt(time);
         if (sync && replayVisuals.Count > 0) Physics.SyncTransforms(); // Scrubbing keeps frozen-scene picking at the displayed pose.
     }
@@ -257,7 +356,7 @@ public sealed partial class BattleEditor
         var r = box.Inset(Ui.Pad);
         Ui.Label(r.TakeTop(24), $"Recording: {C.Replay!.Actors.Count} tanks, {C.Replay.Duration:0.0} s", Ui.Body, bold: true);
         Ui.Label(r.TakeTop(40), "The tanks move as recorded. You edit the cameras, what they follow, and the cuts.", Ui.Small, Ui.Dim, wrap: true);
-        Ui.Label(r.TakeTop(20), C.Replay.VisualVersion < 3 ? "Older recording: record again for painted tanks."
+        Ui.Label(r.TakeTop(20), C.Replay.VisualVersion < 4 ? "Older recording: copied models; record again for the real tanks."
             : C.Replay.Simplified ? "Some tank parts were left out to keep the file small."
             : C.Replay.AudioIncomplete ? "Some sounds couldn't be recorded (see the trace log)."
             : $"{C.Replay.Sounds.Count} recorded sounds.", Ui.Small, C.Replay.Simplified ? Ui.Amber : Ui.Dim);

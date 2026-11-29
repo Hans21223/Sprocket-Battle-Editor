@@ -7,7 +7,7 @@ namespace SprocketBattles;
 /// Visual poses only: replay never owns a vehicle, rigidbody, AI controller or mission runner.
 public sealed class ReplayData
 {
-    public const int MaxSeconds = 1200, MaxKeys = 150000, MaxVertices = 1000000, MaxParts = 2048, MaxTextureBytes = 16 * 1024 * 1024;
+    public const int MaxSeconds = 1200, MaxKeys = 150000, MaxVertices = 1000000, MaxParts = 16384, MaxTextureBytes = 16 * 1024 * 1024;
     public int VisualVersion { get; set; }
     public bool Simplified { get; set; }
     public float Duration { get; set; }
@@ -23,7 +23,7 @@ public sealed class ReplayData
     public string? Check(IEnumerable<string> unitIds)
     {
         const string invalid = "The replay has invalid or oversized visual data.";
-        if (VisualVersion < 0 || VisualVersion > 3 || !float.IsFinite(Duration) || Duration < 0 || Duration > MaxSeconds || Meshes == null || Actors == null
+        if (VisualVersion < 0 || VisualVersion > 4 || !float.IsFinite(Duration) || Duration < 0 || Duration > MaxSeconds || Meshes == null || Actors == null
             || Actors.Count == 0 || Actors.Count > 32 || Meshes.Count > MaxParts || Surfaces == null || Textures == null
             || Surfaces.Count > MaxParts * 8 || Textures.Count > 256 || !float.IsFinite(CaptureSpeed) || CaptureSpeed <= 0 || CaptureSpeed > 100) return invalid;
         if (ReplayMedia.CheckAudio(this) is { } audioError) return audioError;
@@ -79,9 +79,13 @@ public sealed class ReplayData
             parts += actor.Parts.Count;
             if (parts > MaxParts) return invalid;
             foreach (var part in actor.Parts)
-                if (part == null || part.Mesh < 0 || part.Mesh >= Meshes.Count || !Array(part.Colour, 4) || part.Surfaces == null
-                    || part.Surfaces.Count > 64 || part.Surfaces.Any(s => s < 0 || s >= Surfaces.Count)
-                    || part.Surfaces.Count > 0 && part.Surfaces.Count != Math.Max(1, Meshes[part.Mesh].Submeshes.Count)
+                if (part == null || !Array(part.Colour, 4) || part.Surfaces == null || part.Surfaces.Count > 64
+                    || part.Surfaces.Any(s => s < 0 || s >= Surfaces.Count)
+                    || (part.Key != null
+                        // Version 4: a live tank's part, no mesh of its own.
+                        ? part.Mesh != -1 || part.Key.Length is 0 or > 300 || part.Surfaces.Count != 0
+                        : part.Mesh < 0 || part.Mesh >= Meshes.Count
+                          || part.Surfaces.Count > 0 && part.Surfaces.Count != Math.Max(1, Meshes[part.Mesh].Submeshes.Count))
                     || !Track(part.Keys)) return invalid;
         }
         return null;
@@ -120,6 +124,9 @@ public sealed class ReplayActor
 public sealed class ReplayPart
 {
     public int Mesh { get; set; }
+    /// Version 4: the battle tank's own part this poses (its VehicleObject GUID); Mesh is then -1. The tank is the
+    /// game's, spawned again from the design when the replay opens, so every plate, paint layer and decal shows.
+    public string? Key { get; set; }
     public List<int> Surfaces { get; set; } = new();
     public float[] Colour { get; set; } = { 0.4f, 0.4f, 0.4f, 1 };
     public List<ReplayPoseKey> Keys { get; set; } = new();
@@ -136,6 +143,19 @@ public sealed class ReplayPoseKey
 internal static class ReplayPoses
 {
     internal readonly record struct Pose(Vector3 Position, Quaternion Rotation, Vector3 Scale, bool Visible);
+    /// Whether `middle` lies on the way from `from` to `to` (within 1 cm and a quarter degree), so it can be left out.
+    internal static bool OnTheWay(ReplayPoseKey from, ReplayPoseKey middle, ReplayPoseKey to)
+    {
+        if (from.Visible != middle.Visible || middle.Visible != to.Visible || to.Time <= from.Time) return false;
+        float t = (middle.Time - from.Time) / (to.Time - from.Time);
+        var pose = At(new[] { from, to }, middle.Time);
+        Vector3 V(float[] p) => new(p[0], p[1], p[2]);
+        var rotation = Quaternion.Normalize(new Quaternion(middle.Rotation[0], middle.Rotation[1], middle.Rotation[2], middle.Rotation[3]));
+        float dot = Math.Min(1, Math.Abs(Quaternion.Dot(pose.Rotation, rotation)));
+        return t > 0 && t < 1 && Vector3.Distance(pose.Position, V(middle.Position)) < 0.01f && 2 * MathF.Acos(dot) < 0.25f * MathF.PI / 180
+            && Vector3.Distance(pose.Scale, V(middle.Scale)) < 0.002f;
+    }
+
     internal static Pose At(IReadOnlyList<ReplayPoseKey> keys, float time)
     {
         int lo = 0, hi = keys.Count - 1;

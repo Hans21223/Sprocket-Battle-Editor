@@ -32,7 +32,7 @@ public sealed partial class BattleEditor
     {
         internal VehicleBehaviour Tank = null!;
         internal ReplayActor Data = new();
-        internal readonly List<(Transform Transform, Renderer Renderer, VehicleRendererGroup? Group, ReplayPart Part)> Parts = new();
+        internal readonly List<(Transform Transform, Renderer? Renderer, VehicleRendererGroup? Group, ReplayPart Part)> Parts = new();
         internal readonly List<CapturedBelt> Belts = new();
     }
 
@@ -65,7 +65,7 @@ public sealed partial class BattleEditor
         var copy = BattleFile.FromJson(battle.ToJson());
         copy.Name = $"{battle.Name} replay {DateTime.Now:yyyy-MM-dd HH-mm-ss}";
         copy.Gauntlet = null; copy.Locked = false; copy.FreeForAllSpawns = null;
-        var data = new ReplayData { VisualVersion = 3, CaptureSpeed = Time.timeScale > 0 ? Time.timeScale : 1,
+        var data = new ReplayData { VisualVersion = 4, CaptureSpeed = Time.timeScale > 0 ? Time.timeScale : 1,
             AudioIncomplete = !ReplayAudioHooks.Attached };
         copy.Cinema = new CinemaData { Replay = data, PlayOnStart = false };
         copy.Cinema.Cameras.Add(new CameraTrack { Name = "Recorded camera" });
@@ -94,7 +94,7 @@ public sealed partial class BattleEditor
         actor.Data.Keys.Add(pose); capture.Keys++;
         if (at > 0) { actor.Data.Keys.Add(ReplayKey(tank.transform, null, at, true)); capture.Keys++; }
 
-        CaptureVisuals(capture, actor);
+        CapturePoses(capture, actor);
         capture.Actors.Add(actor); capture.Data.Actors.Add(actor.Data);
     }
 
@@ -122,6 +122,8 @@ public sealed partial class BattleEditor
         void Add(List<ReplayPoseKey> keys, ReplayPoseKey key)
         {
             if (keys[^1].Time == at) keys[^1] = key;
+            // Steady motion (a turret turning, a tank driving straight) keeps its end points, not ten keys a second.
+            else if (keys.Count >= 2 && ReplayPoses.OnTheWay(keys[^2], keys[^1], key)) keys[^1] = key;
             else { keys.Add(key); c.Keys++; }
         }
         foreach (var actor in c.Actors)
@@ -133,8 +135,8 @@ public sealed partial class BattleEditor
             foreach (var (part, renderer, group, data) in actor.Parts)
             {
                 // A camera LOD switch disables the chosen renderer; it must not remove the recorded part.
-                bool visible = alive && part != null && renderer != null
-                    && (group != null ? group.visible : part.gameObject.activeInHierarchy && renderer.enabled);
+                bool visible = alive && part != null && (renderer == null ? part.gameObject.activeInHierarchy
+                    : group != null ? group.visible : part.gameObject.activeInHierarchy && renderer.enabled);
                 // Static parts stay local to the moving hull; only moving/hidden parts need subsequent samples.
                 var key = visible ? ReplayKey(part!, tank!.transform, at, true) : Missing(data.Keys[^1], at);
                 var before = data.Keys[^1];
