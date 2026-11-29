@@ -26,7 +26,8 @@ public sealed partial class BattleEditor
         internal readonly Dictionary<IntPtr, CapturedSound> RegularSounds = new();
         internal readonly List<CapturedSound> AudioTracks = new();
         internal AudioSource[] AudioSources = Array.Empty<AudioSource>();
-        internal float NextAudioDiscovery;
+        internal float NextAudioDiscovery, NextFlashLook;
+        internal HashSet<IntPtr> Flashes = new();
     }
     sealed class CapturedActor
     {

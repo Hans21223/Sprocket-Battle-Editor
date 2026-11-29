@@ -165,6 +165,7 @@ public sealed partial class BattleEditor
     {
         if (C.Cameras.All(c => c.Keys.Count == 0)) { Say("Add camera keys first."); return; }
         previewing = true; previewAt = scrub < C.Length ? scrub : 0; previewFrame = Time.frameCount;
+        FogsOn(); // the battle's fog, as it will play (TickBattleLighting applies it while previewing)
         StartReplayAudio(previewAt);
         foreach (var o in marks) if (o != null) o.SetActive(false);
     }
@@ -184,6 +185,7 @@ public sealed partial class BattleEditor
     void StopPreview()
     {
         previewing = false;
+        if (editing) FogsOff();
         StopReplayAudio();
         scrub = Math.Min(previewAt, C.Length);
         Rebuild();

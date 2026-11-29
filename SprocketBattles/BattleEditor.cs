@@ -383,7 +383,13 @@ public sealed partial class BattleEditor : MonoBehaviour
             foreach (var root in ui.GetRootGameObjects())
                 foreach (var c in root.GetComponentsInChildren<Canvas>())
                     if (c.enabled) { c.enabled = false; hud.Add(c); }
-        if (!cinematic) foreach (var v in FindObjectsOfType<UnityEngine.Rendering.Volume>())
+        if (!cinematic) FogsOff();
+    }
+
+    /// The editor's view is kept clear of fog (it looks down from far up); a preview and the battle show it again.
+    void FogsOff()
+    {
+        foreach (var v in FindObjectsOfType<UnityEngine.Rendering.Volume>())
         {
             var profile = v.HasInstantiatedProfile() ? v.profile : v.sharedProfile;
             var parts = profile?.components;
@@ -392,6 +398,11 @@ public sealed partial class BattleEditor : MonoBehaviour
                     if (parts[i] != null && parts[i].active && parts[i].TryCast<UnityEngine.Rendering.HighDefinition.Fog>() != null) { parts[i].active = false; fogs.Add(parts[i]); }
         }
     }
+    void FogsOn()
+    {
+        foreach (var f in fogs) if (f != null) f.active = true;
+        fogs.Clear();
+    }
 
     void CloseView()
     {
@@ -399,8 +410,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         gameInput.Clear();
         foreach (var c in hud) if (c != null) c.enabled = true;
         hud.Clear();
-        foreach (var f in fogs) if (f != null) f.active = true;
-        fogs.Clear();
+        FogsOn();
         if (gameCamera != null) gameCamera.enabled = true;
         if (view != null) Destroy(view.gameObject);
         view = null;

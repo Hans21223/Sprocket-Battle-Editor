@@ -27,7 +27,11 @@ public sealed partial class BattleEditor
 
     bool CaptureInstancedBelt(Capture c, CapturedActor actor, TrackBelt belt, Func<Mesh, int?> geometry)
     {
-        if (belt.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is not { } renderer) return false;
+        if (belt.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is not { } renderer)
+        {
+            Trace.Write($"replay belt: drawn by {(belt.beltRenderer == null ? "nothing" : belt.beltRenderer.TryCast<Sprocket.ContinuousTracks.TrackBeltRenderer>() != null ? "TrackBeltRenderer" : "another renderer")}, not recorded");
+            return false;
+        }
         try
         {
             if (renderer._transformBuffers is not { } buffers || renderer._variantCountCache is not { } counts) return false;
@@ -133,6 +137,8 @@ public sealed partial class BattleEditor
             foreach (var component in ReplayEach(part.Components)) Add(component?.TryCast<TrackBelt>());
         }
         foreach (var belt in root.GetComponentsInChildren<TrackBelt>(true)) Add(belt);
+        // 0.2.57: the belts aren't under the tank or among its parts' components; its tracks know them.
+        foreach (var track in root.GetComponentsInChildren<Sprocket.Vehicles.Tracks.TrackAssembly>(true)) Add(track?.belt);
         foreach (var belt in UnityEngine.Object.FindObjectsOfType<TrackBelt>())
             if (belt != null && belt.vehicleObject != null && parts.Contains(belt.vehicleObject.Pointer)) Add(belt);
         return found;

@@ -50,7 +50,14 @@ internal static class BattleLighting
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             fogOverride = profile.Add(Il2CppType.Of<UnityEngine.Rendering.HighDefinition.Fog>(), true).Cast<UnityEngine.Rendering.HighDefinition.Fog>();
             var volume = fogHolder.AddComponent<Volume>();
-            volume.isGlobal = true; volume.priority = 2100; volume.sharedProfile = profile;
+            volume.isGlobal = true; volume.priority = 100000; volume.sharedProfile = profile; // over any fog of the map's or the game's
+            var others = new List<string>();
+            foreach (var v in Object.FindObjectsOfType<Volume>())
+                if (v != null && v != volume && (v.HasInstantiatedProfile() ? v.profile : v.sharedProfile)?.components is { } parts)
+                    for (int i = 0; i < parts.Count; i++)
+                        if (parts[i]?.TryCast<UnityEngine.Rendering.HighDefinition.Fog>() is { } other)
+                            others.Add($"'{v.name}' {v.priority:0} {(other.active && other.enabled.value ? "on" : "off")} {other.meanFreePath.value:0} m");
+            Trace.Write($"fog volumes besides the Battle Editor's: {(others.Count == 0 ? "none" : string.Join(", ", others))}");
         }
         fogHolder.SetActive(true);
         fogOverride.enabled.Override(true);

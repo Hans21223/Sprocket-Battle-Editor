@@ -67,6 +67,21 @@ public sealed partial class BattleEditor
 
     /// Every frame, late: the live tanks posed again (the game may set its own poses back each frame), and once per tank
     /// the trace says if it did; then their effects run on.
+    static UnityEngine.Events.UnityAction? beforeRender;
+
+    /// The live tanks posed once more just before each frame is drawn: the game sets its wheels back after the editor's
+    /// late update ("the game moved 'axleObject'" in the trace).
+    static void PoseBeforeRender()
+    {
+        if (beforeRender != null) return;
+        beforeRender = Il2CppInterop.Runtime.DelegateSupport.ConvertDelegate<UnityEngine.Events.UnityAction>(new Action(() =>
+            Guard.Run("replay tanks before render", () =>
+            {
+                if (instance is { editing: true } editor && editor.replayLive.Count > 0) editor.ReplayLiveAt(editor.replayTime);
+            })))!;
+        Application.add_onBeforeRender(beforeRender);
+    }
+
     void ReplayLiveHold()
     {
         if (!editing || replayLive.Count == 0) return;
@@ -350,6 +365,7 @@ public sealed partial class BattleEditor
         foreach (var body in root.GetComponentsInChildren<Rigidbody>(true)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; bodies++; }
         if (actor.Belts.Count > 0) HideInstancedBelts(root); // the recorded belts show instead
         replayLive.Add(live);
+        PoseBeforeRender();
         Trace.Write($"replay {actor.Unit}: posing {live.Parts.Count} of {actor.Parts.Count} recorded parts ({live.Parts.Count(p => p.Data.Radius > 0)} wheels), "
             + $"{bodies} bodies held, {live.Smoke.Length + live.Particles.Length} effects ({live.Exhausts.Length} exhausts, {actor.Smoke.Count} smoke keys), "
             + $"{actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
@@ -396,7 +412,9 @@ public sealed partial class BattleEditor
                 if (e.Time > replayEffectsAt && e.Time <= replayTime) Guard.Run("replay gun flash", () => PlayFlash(e));
         replayEffectsAt = replayTime;
         for (int i = replayFlashes.Count - 1; i >= 0; i--)
-            if (replayFlashes[i].Flash == null || replayTime < replayFlashes[i].Born || replayTime > replayFlashes[i].Born + 4)
+            // Gone once its smoke has cleared (or played back to before it), at most 20 s on.
+            if (replayFlashes[i].Flash == null || replayTime < replayFlashes[i].Born || replayTime > replayFlashes[i].Born + 20
+                || replayTime > replayFlashes[i].Born + 1 && replayFlashes[i].Effect != null && replayFlashes[i].Effect.aliveParticleCount == 0)
             { if (replayFlashes[i].Flash != null) Destroy(replayFlashes[i].Flash); replayFlashes.RemoveAt(i); }
         if (dt <= 0 || Time.timeScale > 0) return; // running time moves them itself
         foreach (var live in replayLive)
