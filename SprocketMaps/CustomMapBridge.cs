@@ -113,6 +113,15 @@ internal static class CustomMapBridge
         catch (Exception ex) { lampTicksFailed = true; Plugin.ModLog.LogWarning($"Map lamps stay as they are: {ex.Message}"); }
     }
     internal static string? TakeLoadFailure() { var reason = loadFailure; loadFailure = null; return reason; }
+
+    static Vector3? designerSpot;
+    internal static string? WantDesignerSpot(string? at)
+    {
+        var n = (at ?? "").Split(';').Select(p => float.TryParse(p, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : float.NaN).ToArray();
+        designerSpot = n.Length == 3 && n.All(float.IsFinite) ? new Vector3(n[0], n[1], n[2]) : null;
+        return designerSpot == null ? "not understood" : "asked of the Map Framework";
+    }
     internal static void Disable(string userReason)
     {
         disabledReason = userReason;
@@ -443,6 +452,10 @@ internal static class CustomMapBridge
     static void AdaptNativeAuthoring(Session s, Vector2 attackers, Vector2 defenders)
     {
         var spawn = CustomGround(s, attackers);
+        // A spot asked for once (DesignerSpot), where there's ground under it: the design stands there.
+        if (designerSpot is { } wanted && Physics.Raycast(wanted + Vector3.up * 2, Vector3.down, out var ground, 6, ~0, QueryTriggerInteraction.Ignore))
+            spawn = ground.point + Vector3.up * 0.5f;
+        designerSpot = null;
         var markers = new HashSet<IntPtr>();
         var locators = new HashSet<IntPtr>();
         foreach (var root in s.Controller.gameObject.scene.GetRootGameObjects())

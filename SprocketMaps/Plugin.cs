@@ -23,6 +23,9 @@ public sealed class Plugin : BasePlugin
     public static string? MapNotReadyReason(string? map) => CustomMapBridge.NotReadyReason(map);
     /// For a battle's time of day: the map's lamps and glow as made (NaN), off (-infinity), or at a camera exposure (EV100).
     public static string? MapLamps(string? map, float exposure) => CustomMapBridge.Lamps(map, exposure);
+    /// For the next designer opened on a custom map: where its design stands ("x;y;z" on the ground), instead of the
+    /// map's starting point (Battle Editor's Edit design: where the tank stands in the battle).
+    public static string? DesignerSpot(string? at) => CustomMapBridge.WantDesignerSpot(at);
 
     public override void Load()
     {

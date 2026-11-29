@@ -102,7 +102,7 @@ internal static class NativeDesigner
         { Trace.Write($"designer: map '{map}' can't open: {ex.Message}"); MainMenu.Tell(ex.Message); return false; }
         string loadName = MapBridge.Call("CustomMapLoadName", map) ?? scene;
         var next = new Visit { Path = path, Scene = scene, OpenDesigner = SandboxOn(scenes!, loadName), OnBattleMap = true, Resume = resume,
-            DesignAt = at, Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
+            DesignAt = loadName != scene ? at : null, Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
         MatchFaction(next);
         visit = next;
         Trace.Write($"designer: editing {path} on map='{map}', scene='{scene}'");
@@ -188,6 +188,10 @@ internal static class NativeDesigner
                 if (v.ReturnQueued) { Resume(v); return; }
                 v.Stage = Stage.OpeningDesigner; v.Since = Time.unscaledTime;
                 Trace.Write($"designer: loading scene='{v.Scene}', setupMode={(v.Battle != null ? "Sandbox" : "native Sandbox menu")}");
+                // Where the tank stands in the battle, for a custom map to put the design (moved after the designer
+                // opened, the design and its camera came apart).
+                if (v.DesignAt is { } at)
+                    Trace.Write($"designer: design at its tank's spot {at}: {MapBridge.Call("DesignerSpot", FormattableString.Invariant($"{at.x};{at.y};{at.z}")) ?? "not a custom map"}");
                 v.SceneLoading = v.OpenDesigner();
             }
             else if (v.Stage == Stage.OpeningDesigner)
@@ -210,14 +214,6 @@ internal static class NativeDesigner
                         v.TechnologyLimitChanged = true;
                     }
                     if (v.ReturnQueued) { v.Stage = Stage.Editing; RequestReturn(v); return; }
-                    // Designed where the tank stands in the battle: the design spot moved there, not turned (a turned
-                    // design spot mirrored parts wrongly).
-                    if (v.DesignAt is { } spot && core.designArea is { } area && area.designTransformMarker is { } marker)
-                    {
-                        marker.position = spot + Vector3.up * 0.5f;
-                        area.transformChanged = true;
-                        Trace.Write($"designer: the design stands where its tank does, {spot}");
-                    }
                     var blueprint = new VehicleBlueprintSerializer().LoadFromPath(v.Path);
                     v.ExpectedName = blueprint.Header.Name;
                     v.Loading = core.Load(blueprint, Il2CppSystem.Threading.CancellationToken.None);
