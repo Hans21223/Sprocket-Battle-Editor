@@ -59,6 +59,24 @@ internal static class ReplayTests
         Check(ReplayPoses.OnTheWay(Key(0, 0), Key(1, 1), Key(2, 2)), "a key on the straight way between two others is left out");
         Check(!ReplayPoses.OnTheWay(Key(0, 0), Key(1, 1.5f), Key(2, 2)), "a key off the way stays");
         Check(!ReplayPoses.OnTheWay(Key(0, 0), Key(1, 1, visible: false), Key(2, 2)), "a hidden key between shown ones stays");
+        live.Actors[0].Parts[0].Key = "t:0/3/12"; live.Actors[0].Parts[0].Radius = 0.4f;
+        Check(live.Check(new[] { "u1" }) == null, "a version 4 part poses a transform by its place, a wheel with its radius");
+        live.Actors[0].Parts[0].Radius = float.NaN;
+        Check(live.Check(new[] { "u1" }) != null, "a wheel's radius is a real size");
+        Invalid(r => r.Effects.Add(new ReplayEffect { Time = 1, Unit = "u9", Asset = "Flash" }), "a gun flash belongs to a recorded tank");
+        Invalid(r => r.Effects.Add(new ReplayEffect { Time = 1, Unit = "u1", Asset = "Flash", Scale = 0 }), "a gun flash has a size");
+        var flashed = Recording().Battle.Cinema!.Replay!;
+        flashed.Effects.Add(new ReplayEffect { Time = 1, Unit = "u1", Asset = "Flash" });
+        Check(flashed.Check(new[] { "u1" }) == null, "a recorded gun flash is kept");
+        // Wheels roll as far as their side of the tank went: 1 m on a 0.5 m wheel is 2 radians; turning right on the
+        // spot, the left side rolls forward and the right side back.
+        static ReplayPoseKey Drive(float at, float z, float yaw) => new() { Time = at, Position = new[] { 0f, 0f, z },
+            Rotation = new[] { 0f, MathF.Sin(yaw * MathF.PI / 360), 0f, MathF.Cos(yaw * MathF.PI / 360) } };
+        var straight = ReplayPoses.Rolled(new[] { Drive(0, 0, 0), Drive(1, 1, 0) }, 1);
+        Check(Math.Abs(ReplayPoses.WheelTurn(straight, 1, 1, 0.5f) - 2 * 180 / MathF.PI) < 0.05f, "a wheel turns as far as the tank drove");
+        var spin = ReplayPoses.Rolled(new[] { Drive(0, 0, 0), Drive(1, 0, 90) }, 1);
+        Check(Math.Abs(ReplayPoses.WheelTurn(spin, 1, -1, 1) - 90) < 0.05f && Math.Abs(ReplayPoses.WheelTurn(spin, 1, 1, 1) + 90) < 0.05f,
+            "turning on the spot, the two sides' wheels turn opposite ways");
         Invalid(r => r.Meshes[0].Normals = new[] { 1f }, "truncated normals cannot enter native mesh upload");
         Invalid(r => r.Meshes[0].Uv = new[] { float.NaN, 0, 0, 0, 0, 0 }, "non-finite UVs are rejected");
         Invalid(r => r.Meshes[0].Submeshes.Add(new[] { 0, 1, 7 }), "submesh indices must reference stored vertices");

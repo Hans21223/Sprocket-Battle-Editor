@@ -19,7 +19,7 @@ public sealed partial class BattleEditor
         internal readonly Dictionary<string, int> Geometry = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, int> SurfaceIdentities = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, int> DesignVertices = new(StringComparer.OrdinalIgnoreCase);
-        internal int Owner, Scene, Vertices, Parts, Keys, TextureBytes, BeltBytes, AudioBytes, AudioKeys;
+        internal int Owner, Scene, Vertices, Parts, Keys, TextureBytes, BeltBytes, AudioBytes, AudioKeys, Samples;
         internal long VisualBytes, AudioDecodedBytes, BeltDecodedBytes;
         internal float Start, Next, NextCamera, Speed = 1;
         internal readonly Dictionary<IntPtr, int> AudioClips = new();
@@ -32,8 +32,20 @@ public sealed partial class BattleEditor
     {
         internal VehicleBehaviour Tank = null!;
         internal ReplayActor Data = new();
-        internal readonly List<(Transform Transform, Renderer? Renderer, VehicleRendererGroup? Group, ReplayPart Part)> Parts = new();
+        internal readonly List<CapturedJoint> Joints = new();
         internal readonly List<CapturedBelt> Belts = new();
+    }
+    /// A transform under a recorded tank, watched for the game moving it (its local pose): a turret, a gun, a wheel's or
+    /// a suspension arm's travel. It becomes a recorded part once it moves; a wheel's spin is left to playback (Radius).
+    sealed class CapturedJoint
+    {
+        internal Transform Transform = null!;
+        internal string Key = "";
+        internal Vector3 Position;
+        internal Quaternion Rotation;
+        internal float Radius, Checked;
+        internal bool Hot; // looked at every sample (bodies, parts, wheels, and whatever was seen moving), else every tenth
+        internal ReplayPart? Part;
     }
 
     void RecordReplay()
@@ -79,7 +91,7 @@ public sealed partial class BattleEditor
             foreach (var (id, tank) in tanks) if (tank != null) CaptureActor(capture, id, tank);
             CaptureFrame(capture, 0);
             CaptureAudio(capture, 0);
-            Trace.Write($"replay: recording '{battle.Name}', {capture.Actors.Count} tanks, {capture.Parts} visual parts");
+            Trace.Write($"replay: recording '{battle.Name}', {capture.Actors.Count} tanks, {capture.Actors.Sum(a => a.Joints.Count)} transforms watched");
             Say($"Recording replay. {Plugin.EditorKey} stops, saves and opens it for cinematic editing.");
         }
         catch { recordingReplay = null; throw; }
@@ -94,7 +106,7 @@ public sealed partial class BattleEditor
         actor.Data.Keys.Add(pose); capture.Keys++;
         if (at > 0) { actor.Data.Keys.Add(ReplayKey(tank.transform, null, at, true)); capture.Keys++; }
 
-        CapturePoses(capture, actor);
+        CapturePoses(capture, actor, at);
         capture.Actors.Add(actor); capture.Data.Actors.Add(actor.Data);
     }
 
@@ -132,23 +144,33 @@ public sealed partial class BattleEditor
             bool alive = tank != null && tank.gameObject.activeInHierarchy;
             if (alive) Add(actor.Data.Keys, ReplayKey(tank!.transform, null, at, true));
             else if (actor.Data.Keys[^1].Visible) Add(actor.Data.Keys, Missing(actor.Data.Keys[^1], at));
-            foreach (var (part, renderer, group, data) in actor.Parts)
-            {
-                // A camera LOD switch disables the chosen renderer; it must not remove the recorded part.
-                bool visible = alive && part != null && (renderer == null ? part.gameObject.activeInHierarchy
-                    : group != null ? group.visible : part.gameObject.activeInHierarchy && renderer.enabled);
-                // Static parts stay local to the moving hull; only moving/hidden parts need subsequent samples.
-                var key = visible ? ReplayKey(part!, tank!.transform, at, true) : Missing(data.Keys[^1], at);
-                var before = data.Keys[^1];
-                if (Changed(before, key))
+            // The transforms the game moved since they were last looked at. Past three quarters of the keys only the
+            // tanks themselves are kept, so a long battle still records to its end.
+            if (alive && c.Keys < ReplayData.MaxKeys / 4 * 3)
+                for (int i = 0; i < actor.Joints.Count; i++)
                 {
-                    float hold = Math.Max(0, at - 0.1f);
-                    if (hold > before.Time) { data.Keys.Add(CopyAt(before, hold)); c.Keys++; }
-                    Add(data.Keys, key);
+                    var j = actor.Joints[i];
+                    if (!j.Hot && (i + c.Samples) % 10 != 0 || j.Transform == null) continue;
+                    j.Transform.GetLocalPositionAndRotation(out var p, out var q);
+                    if (j.Radius > 0) q = j.Rotation; // a wheel: its travel only
+                    if (!Moved(p, j.Position, q, j.Rotation)) { j.Checked = at; continue; }
+                    j.Hot = true;
+                    if (j.Part == null)
+                    {
+                        if (c.Parts >= ReplayData.MaxParts) { c.Data.Simplified = true; continue; }
+                        j.Part = new ReplayPart { Mesh = -1, Key = j.Key, Radius = j.Radius };
+                        j.Part.Keys.Add(LocalKey(j.Position, j.Rotation, 0)); c.Keys++;
+                        actor.Data.Parts.Add(j.Part); c.Parts++;
+                    }
+                    // Held where it was last seen still, so a move a slow look finds doesn't snap.
+                    if (j.Checked > j.Part.Keys[^1].Time) { j.Part.Keys.Add(LocalKey(j.Position, j.Rotation, j.Checked)); c.Keys++; }
+                    Add(j.Part.Keys, LocalKey(p, q, at));
+                    j.Position = p; j.Rotation = q; j.Checked = at;
                 }
-            }
+            else if (alive) c.Data.Simplified = true;
             foreach (var belt in actor.Belts) CaptureBeltFrame(c, actor, belt, at, alive);
         }
+        c.Samples++;
         c.Data.Duration = at;
         if (at >= c.NextCamera && Camera.main is { } camera && SpawnGround.Finite(camera.transform.position)
             && float.IsFinite(camera.fieldOfView) && camera.fieldOfView > 0 && camera.fieldOfView < 180)
@@ -163,10 +185,11 @@ public sealed partial class BattleEditor
     static ReplayPoseKey CopyAt(ReplayPoseKey from, float time) => new() { Time = time, Position = from.Position,
         Rotation = from.Rotation, Scale = from.Scale, Visible = from.Visible };
     static ReplayPoseKey Missing(ReplayPoseKey from, float time) { var key = CopyAt(from, time); key.Visible = false; return key; }
-    static bool Changed(ReplayPoseKey a, ReplayPoseKey b) => a.Visible != b.Visible
-        || a.Position.Zip(b.Position, (x, y) => Math.Abs(x - y)).Any(n => n > 0.002f)
-        || a.Rotation.Zip(b.Rotation, (x, y) => Math.Abs(x - y)).Any(n => n > 0.001f)
-        || a.Scale.Zip(b.Scale, (x, y) => Math.Abs(x - y)).Any(n => n > 0.002f);
+    static ReplayPoseKey LocalKey(Vector3 position, Quaternion rotation, float time) =>
+        new() { Time = time, Position = Files.Array(position), Rotation = Q(rotation), Scale = new[] { 1f, 1f, 1f }, Visible = true };
+    // 5 mm or half a degree: finer than the eye tells, and suspension jitter below it would fill the recording.
+    static bool Moved(Vector3 a, Vector3 b, Quaternion p, Quaternion q) => Math.Abs(a.x - b.x) > .005f || Math.Abs(a.y - b.y) > .005f
+        || Math.Abs(a.z - b.z) > .005f || Math.Abs(p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w) < .99999f;
 
     void ReplayTick()
     {

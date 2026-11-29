@@ -7,7 +7,7 @@ namespace SprocketBattles;
 /// Visual poses only: replay never owns a vehicle, rigidbody, AI controller or mission runner.
 public sealed class ReplayData
 {
-    public const int MaxSeconds = 1200, MaxKeys = 150000, MaxVertices = 1000000, MaxParts = 16384, MaxTextureBytes = 16 * 1024 * 1024;
+    public const int MaxSeconds = 1200, MaxKeys = 400000, MaxEffects = 20000, MaxVertices = 1000000, MaxParts = 16384, MaxTextureBytes = 16 * 1024 * 1024;
     public int VisualVersion { get; set; }
     public bool Simplified { get; set; }
     public float Duration { get; set; }
@@ -17,6 +17,7 @@ public sealed class ReplayData
     public List<byte[]> Textures { get; set; } = new();
     public List<ReplaySoundClip> SoundClips { get; set; } = new();
     public List<ReplaySound> Sounds { get; set; } = new();
+    public List<ReplayEffect> Effects { get; set; } = new();
     public float CaptureSpeed { get; set; } = 1;
     public bool AudioIncomplete { get; set; }
 
@@ -40,6 +41,9 @@ public sealed class ReplayData
                 || surface.Metallic < 0 || surface.Metallic > 1 || !float.IsFinite(surface.Smoothness)
                 || surface.Smoothness < 0 || surface.Smoothness > 1 || !ReplayMedia.CheckSurface(surface, Textures.Count)) return invalid;
         var ids = unitIds.ToHashSet(StringComparer.Ordinal);
+        if (Effects == null || Effects.Count > MaxEffects || Effects.Any(e => e == null || !float.IsFinite(e.Time) || e.Time < 0 || e.Time > Duration
+            || e.Unit == null || !ids.Contains(e.Unit) || e.Asset == null || e.Asset.Length > 200 || !Array(e.Position, 3) || !Array(e.Rotation, 4)
+            || !Finite(e.Scale) || e.Scale <= 0 || e.Scale > 100)) return invalid;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         long vertices = 0, keys = 0, parts = 0;
         long beltBytes = 0, beltDecoded = 0, beltSegments = 0;
@@ -79,7 +83,7 @@ public sealed class ReplayData
             parts += actor.Parts.Count;
             if (parts > MaxParts) return invalid;
             foreach (var part in actor.Parts)
-                if (part == null || !Array(part.Colour, 4) || part.Surfaces == null || part.Surfaces.Count > 64
+                if (part == null || !Array(part.Colour, 4) || part.Surfaces == null || part.Surfaces.Count > 64 || !Finite(part.Radius) || part.Radius is < 0 or > 10
                     || part.Surfaces.Any(s => s < 0 || s >= Surfaces.Count)
                     || (part.Key != null
                         // Version 4: a live tank's part, no mesh of its own.
@@ -92,6 +96,17 @@ public sealed class ReplayData
     }
     static bool Finite(float n) => float.IsFinite(n) && Math.Abs(n) < 10000000;
     static bool Array(float[]? a, int count) => a?.Length == count && a.All(Finite);
+}
+
+/// A gun's flash seen while recording: when, on which tank (relative to it), the game's effect for that calibre, its size.
+public sealed class ReplayEffect
+{
+    public float Time { get; set; }
+    public string Unit { get; set; } = "";
+    public string Asset { get; set; } = "";
+    public float[] Position { get; set; } = new float[3];
+    public float[] Rotation { get; set; } = { 0, 0, 0, 1 };
+    public float Scale { get; set; } = 1;
 }
 
 public sealed class ReplayMesh
@@ -124,9 +139,12 @@ public sealed class ReplayActor
 public sealed class ReplayPart
 {
     public int Mesh { get; set; }
-    /// Version 4: the battle tank's own part this poses (its VehicleObject GUID); Mesh is then -1. The tank is the
-    /// game's, spawned again from the design when the replay opens, so every plate, paint layer and decal shows.
+    /// Version 4: the battle tank's own transform this poses, by its place under the tank ("t:" and sibling indexes,
+    /// local pose); Mesh is then -1. The tank is the game's, spawned again from the design when the replay opens, so
+    /// every plate, paint layer and decal shows.
     public string? Key { get; set; }
+    /// A wheel's radius (m): its spin isn't recorded but worked out on playback from how far its side of the tank rolled.
+    public float Radius { get; set; }
     public List<int> Surfaces { get; set; } = new();
     public float[] Colour { get; set; } = { 0.4f, 0.4f, 0.4f, 1 };
     public List<ReplayPoseKey> Keys { get; set; } = new();
@@ -168,6 +186,38 @@ internal static class ReplayPoses
         if (a.Visible != b.Visible) blend = 0;
         return new(Vector3.Lerp(V(a.Position), V(b.Position), blend), Quaternion.Slerp(Q(a.Rotation), Q(b.Rotation), blend),
             Vector3.Lerp(V(a.Scale), V(b.Scale), blend), a.Visible);
+    }
+
+    const float RollStep = 0.05f;
+
+    /// How far a tank had rolled at each 0.05 s: along its own forward (m), and its turn to the right (radians).
+    internal static (float[] Forward, float[] Turn) Rolled(IReadOnlyList<ReplayPoseKey> keys, float duration)
+    {
+        int n = (int)Math.Ceiling(Math.Max(0, duration) / RollStep) + 2;
+        var forward = new float[n]; var turn = new float[n];
+        var before = At(keys, 0);
+        for (int i = 1; i < n; i++)
+        {
+            var now = At(keys, i * RollStep);
+            var a = Vector3.Transform(Vector3.UnitZ, before.Rotation); var b = Vector3.Transform(Vector3.UnitZ, now.Rotation);
+            var heading = a + b; // zero only if it flipped right round in one step
+            forward[i] = forward[i - 1] + (heading.LengthSquared() > 1e-6f ? Vector3.Dot(now.Position - before.Position, Vector3.Normalize(heading)) : 0);
+            float yaw = MathF.Atan2(b.X, b.Z) - MathF.Atan2(a.X, a.Z);
+            turn[i] = turn[i - 1] + (yaw > MathF.PI ? yaw - 2 * MathF.PI : yaw < -MathF.PI ? yaw + 2 * MathF.PI : yaw);
+            before = now;
+        }
+        return (forward, turn);
+    }
+
+    /// A wheel's spin (degrees about the tank's right, within one turn) at `time`: how far its side of the tank rolled
+    /// over its radius. `side` is how far right of the tank's centre it is: turning right, the left side rolls further.
+    internal static float WheelTurn((float[] Forward, float[] Turn) rolled, float time, float side, float radius)
+    {
+        float at = Math.Clamp(time / RollStep, 0, rolled.Forward.Length - 1);
+        int i = Math.Min((int)at, rolled.Forward.Length - 2); float f = at - i;
+        float forward = rolled.Forward[i] + (rolled.Forward[i + 1] - rolled.Forward[i]) * f;
+        float turn = rolled.Turn[i] + (rolled.Turn[i + 1] - rolled.Turn[i]) * f;
+        return (forward - side * turn) / radius * (180 / MathF.PI) % 360;
     }
 }
 

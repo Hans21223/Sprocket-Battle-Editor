@@ -104,6 +104,23 @@ public sealed partial class BattleEditor
         else { sound.Data.Keys.Add(key); c.AudioKeys++; }
         sound.Next = at + .1f;
     }
+    /// A gun's flash, known by its sound starting: kept on the nearest recorded tank with the effect the game picked for
+    /// that calibre. Its far-off second sound in the same moment isn't a second shot.
+    static void CaptureFlash(Capture c, Sprocket.Vehicles.Fires.MuzzleFlashEffect flash, float at)
+    {
+        if (c.Data.Effects.Count >= ReplayData.MaxEffects || flash.visualEffect?.visualEffectAsset is not { } asset) return;
+        var where = flash.transform;
+        CapturedActor? near = null; float best = 30;
+        foreach (var actor in c.Actors)
+            if (actor.Tank != null && Vector3.Distance(actor.Tank.transform.position, where.position) is var d && d < best) { best = d; near = actor; }
+        if (near == null) return;
+        for (int i = c.Data.Effects.Count - 1; i >= 0 && at - c.Data.Effects[i].Time < 0.05f; i--)
+            if (c.Data.Effects[i].Unit == near.Data.Unit) return;
+        var key = ReplayKey(where, near.Tank.transform, at, true);
+        c.Data.Effects.Add(new ReplayEffect { Time = at, Unit = near.Data.Unit, Asset = asset.name, Position = key.Position,
+            Rotation = key.Rotation, Scale = Math.Clamp(where.lossyScale.x, 0.01f, 100) });
+    }
+
     void CaptureAudio(Capture c, float at)
     {
         c.Data.Duration = Math.Max(c.Data.Duration, at);
@@ -114,6 +131,8 @@ public sealed partial class BattleEditor
                 { CaptureSoundKey(c, previous, Math.Min(at, e.Time), false); previous.Ended = true; }
                 if (NewSound(c, e.Source, e.Clip, Math.Min(at, e.Time), e.Shot, e.Volume) is { } sound && !e.Shot)
                     c.RegularSounds[e.Source.Pointer] = sound;
+                if (e.Source.GetComponentInParent<Sprocket.Vehicles.Fires.MuzzleFlashEffect>() is { } flash)
+                    Guard.Run("replay gun flash recording", () => CaptureFlash(c, flash, Math.Min(at, e.Time)));
             }
         if (at >= c.NextAudioDiscovery)
         { c.AudioSources = FindObjectsOfType<AudioSource>().Where(BattleSoundSource).ToArray(); c.NextAudioDiscovery = at + .25f; }

@@ -56,7 +56,8 @@ public sealed partial class BattleEditor
             else
             {
                 // Finish the native return before launching the replay's map. Never invoke a stale menu delegate.
-                replayToOpen = replay.Battle.Cinema!.Replay!.VisualVersion >= 4 ? ReplayLaunch(replay.Battle) : replay.Battle;
+                if (file.Cinema?.Replay == null) { replayReturn = file; replayReturnTab = tab; }
+                replayToOpen =replay.Battle.Cinema!.Replay!.VisualVersion >= 4 ? ReplayLaunch(replay.Battle) : replay.Battle;
                 if (!ReturnToMainMenu()) { replayToOpen = null; return; }
                 replayList = null;
             }
@@ -65,14 +66,18 @@ public sealed partial class BattleEditor
     }
 
     /// Every frame, late: the live tanks posed again (the game may set its own poses back each frame), and once per tank
-    /// the trace says if it did.
+    /// the trace says if it did; then their effects run on.
     void ReplayLiveHold()
     {
         if (!editing || replayLive.Count == 0) return;
-        foreach (var (actor, (part, set)) in replayProbe)
-            if (part != null && Vector3.Distance(part.position, set) > 0.01f && replayDrifted.Add(actor))
-                Trace.Write($"replay {actor.Unit}: the game moved model '{part.name}' {Vector3.Distance(part.position, set):0.00} m back since it was posed; it's posed again every frame");
+        foreach (var live in replayLive)
+            if (live.Probe != null && !live.Drifted && Vector3.Distance(live.Probe.position, live.ProbeAt) > 0.01f)
+            {
+                live.Drifted = true;
+                Trace.Write($"replay {live.Actor.Unit}: the game moved '{live.Probe.name}' {Vector3.Distance(live.Probe.position, live.ProbeAt):0.00} m back since it was posed; it's posed again every frame");
+            }
         ReplayLiveAt(replayTime);
+        ReplayEffectsStep();
     }
 
     /// Every frame: a version 4 replay's tanks looked for again, or its map opened again with them.
@@ -138,7 +143,9 @@ public sealed partial class BattleEditor
         StopReplayAudio();
         replayBelts.Clear();
         replayVisuals.Clear(); visualReplay = null;
-        replayLive.Clear(); replayShown.Clear(); replayProbe.Clear(); replayLiveSince = Time.unscaledTime;
+        replayLive.Clear(); replayShown.Clear(); replayLiveSince = Time.unscaledTime;
+        foreach (var (flash, _, _) in replayFlashes) if (flash != null) Destroy(flash);
+        replayFlashes.Clear(); flashAssets = null; replayEffectsAt = -1;
         foreach (var mesh in replayMeshes) if (mesh != null) Destroy(mesh);
         replayMeshes.Clear();
         foreach (var material in replayMaterials) if (material != null) Destroy(material);
@@ -241,9 +248,26 @@ public sealed partial class BattleEditor
 
     // ---------- version 4: the battle's own tanks, posed ----------
 
-    readonly List<(ReplayActor Actor, VehicleBehaviour Tank, List<(ReplayPart Data, Transform[] Parts, Renderer[] Renderers)> Parts, Renderer[] All)> replayLive = new();
-    readonly Dictionary<ReplayActor, (Transform Part, Vector3 Set)> replayProbe = new();
-    readonly HashSet<ReplayActor> replayDrifted = new();
+    /// A version 4 replay's tank in this battle: its recorded transforms found by their places, its wheels' axles, its
+    /// own effects, and one moving transform the trace watches for the game posing it back.
+    sealed class Posed
+    {
+        internal ReplayActor Actor = null!;
+        internal VehicleBehaviour Tank = null!;
+        internal readonly List<(ReplayPart Data, Transform Part, Vector3 Axle, float Side)> Parts = new();
+        internal Renderer[] All = Array.Empty<Renderer>();
+        internal UnityEngine.VFX.VisualEffect[] Smoke = Array.Empty<UnityEngine.VFX.VisualEffect>();
+        internal ParticleSystem[] Particles = Array.Empty<ParticleSystem>();
+        internal (float[] Forward, float[] Turn) Rolled;
+        internal Transform? Probe;
+        internal Vector3 ProbeAt;
+        internal bool Drifted;
+    }
+    readonly List<Posed> replayLive = new();
+    readonly List<(GameObject Flash, UnityEngine.VFX.VisualEffect Effect, float Born)> replayFlashes = new();
+    Dictionary<string, UnityEngine.VFX.VisualEffectAsset>? flashAssets;
+    float replayEffectsAt = -1;
+    bool flashMissingTold;
     readonly Dictionary<object, bool> replayShown = new();
     BattleFile? relaunchReplay;
     float replayLiveRetry = -1, replayLiveSince;
@@ -257,7 +281,7 @@ public sealed partial class BattleEditor
         return copy;
     }
 
-    /// Finds the battle's tank for a recorded one, its parts by GUID (parents first), its bodies held still and its
+    /// Finds the battle's tank for a recorded one, its recorded transforms by their places, its bodies held still and its
     /// own belts hidden (the recorded ones show). False if that tank isn't in this battle.
     bool LiveTank(ReplayActor actor)
     {
@@ -266,68 +290,99 @@ public sealed partial class BattleEditor
         // Stop & edit opens the replay in the battle it recorded, whose tanks the editor had hidden: shown again here.
         if (hiddenRenderers.Count > 0) RestoreTanks();
         var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
-        var byGuid = new Dictionary<string, VehicleObject>(StringComparer.Ordinal);
-        foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
-            if (part != null && !string.IsNullOrEmpty(part.GUID)) byGuid.TryAdd(part.GUID, part);
-        var groups = new List<(Transform[] Transforms, Renderer[] Renderers)>();
-        if (VehicleVisualGateway(tank)?.RendererRegister?.Groups is { } registered)
-            foreach (var group in ReplayEach(registered))
-            {
-                var renderers = new List<Renderer>();
-                if (group?.lods != null) foreach (var lod in group.lods) if (lod?.Renderer is { } r) renderers.Add(r);
-                if (group?.shadow?.Renderer is { } s) renderers.Add(s);
-                groups.Add((renderers.Select(r => r.transform).GroupBy(t => t.Pointer).Select(g => g.First()).ToArray(), renderers.ToArray()));
-            }
-        int Depth(Transform t) { int d = 0; for (var p = t.parent; p != null; p = p.parent) d++; return d; }
-        var objects = actor.Parts.Where(p => p.Key != null && byGuid.ContainsKey(p.Key))
-            .Select(p => (Data: p, Parts: new[] { byGuid[p.Key!].transform }, Renderers: (Renderer[])byGuid[p.Key!].GetComponentsInChildren<Renderer>(true)))
-            .OrderBy(p => Depth(p.Parts[0]));
-        // The models last, so their recorded poses hold whatever their parents did.
-        var models = actor.Parts.Where(p => p.Key is { } key && key.StartsWith("g:") && int.TryParse(key[2..], out int g) && g >= 0 && g < groups.Count)
-            .Select(p => (Data: p, Parts: groups[int.Parse(p.Key![2..])].Transforms, Renderers: groups[int.Parse(p.Key![2..])].Renderers));
-        var parts = objects.Concat(models).ToList();
+        var live = new Posed { Actor = actor, Tank = tank, All = VehicleVisualRenderers(root).ToArray(),
+            Rolled = ReplayPoses.Rolled(actor.Keys, visualReplay?.Duration ?? 0),
+            Smoke = root.GetComponentsInChildren<UnityEngine.VFX.VisualEffect>(true).ToArray(),
+            Particles = root.GetComponentsInChildren<ParticleSystem>(true).ToArray() };
+        var recorded = new Dictionary<string, ReplayPart>(StringComparer.Ordinal);
+        foreach (var part in actor.Parts) if (part.Key != null) recorded.TryAdd(part.Key, part);
+        foreach (var (t, place) in Places(root.transform))
+            if (recorded.TryGetValue(place, out var data))
+                // A wheel turns about the tank's right (in its own space), as far as its side of the tank rolled.
+                live.Parts.Add((data, t, data.Radius > 0 ? t.InverseTransformDirection(tank.transform.right) : Vector3.zero,
+                    data.Radius > 0 ? tank.transform.InverseTransformPoint(t.position).x : 0));
+        live.Probe = live.Parts.FirstOrDefault(p => p.Data.Radius == 0 && p.Data.Keys.Count > 2).Part;
         int bodies = 0;
         foreach (var body in root.GetComponentsInChildren<Rigidbody>(true)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; bodies++; }
         if (actor.Belts.Count > 0) HideInstancedBelts(root); // the recorded belts show instead
-        replayLive.Add((actor, tank, parts, VehicleVisualRenderers(root).ToArray()));
-        Trace.Write($"replay {actor.Unit}: posing {parts.Count} of {actor.Parts.Count} recorded parts ({groups.Count} models on the tank), {bodies} bodies held, "
-            + $"{actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
+        replayLive.Add(live);
+        Trace.Write($"replay {actor.Unit}: posing {live.Parts.Count} of {actor.Parts.Count} recorded parts ({live.Parts.Count(p => p.Data.Radius > 0)} wheels), "
+            + $"{bodies} bodies held, {live.Smoke.Length + live.Particles.Length} effects, {actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
         return true;
     }
 
-    /// Every live tank posed at `time`: its body, then each part (parents first) from its pose relative to the tank.
+    /// Every live tank posed at `time`: its body, then each recorded transform's local pose (a wheel also turned).
     void ReplayLiveAt(float time)
     {
         static Vector3 V(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);
         static Quaternion Q(System.Numerics.Quaternion q) => new(q.X, q.Y, q.Z, q.W);
-        bool Show(object key, Renderer[] renderers, bool visible)
+        foreach (var live in replayLive)
         {
-            if (replayShown.TryGetValue(key, out bool was) && was == visible) return false;
-            replayShown[key] = visible;
-            foreach (var r in renderers) if (r != null) r.forceRenderingOff = !visible;
-            return true;
-        }
-        foreach (var (actor, tank, parts, all) in replayLive)
-        {
-            if (tank == null) continue;
-            var pose = ReplayPoses.At(actor.Keys, time);
-            var at = V(pose.Position); var rotation = Q(pose.Rotation);
-            tank.transform.SetPositionAndRotation(at, rotation);
-            // Not there yet, or gone: every renderer; its parts' own visibility is set again after it shows.
-            if (Show(actor, all, pose.Visible)) foreach (var (data, _, _) in parts) replayShown.Remove(data);
-            if (!pose.Visible) continue;
-            foreach (var (data, transforms, renderers) in parts)
+            if (live.Tank == null) continue;
+            var pose = ReplayPoses.At(live.Actor.Keys, time);
+            live.Tank.transform.SetPositionAndRotation(V(pose.Position), Q(pose.Rotation));
+            // Not there yet, or gone: every renderer.
+            if (!replayShown.TryGetValue(live.Actor, out bool shown) || shown != pose.Visible)
             {
-                var p = ReplayPoses.At(data.Keys, time);
-                var world = at + rotation * V(p.Position);
-                foreach (var part in transforms) if (part != null) part.SetPositionAndRotation(world, rotation * Q(p.Rotation));
-                if (!replayProbe.ContainsKey(actor) && data.Key?.StartsWith("g:") == true && transforms.Length > 0 && transforms[0] != null)
-                    replayProbe[actor] = (transforms[0], world);
-                else if (replayProbe.TryGetValue(actor, out var probe) && transforms.Length > 0 && probe.Part == transforms[0])
-                    replayProbe[actor] = (probe.Part, world);
-                Show(data, renderers, p.Visible);
+                replayShown[live.Actor] = pose.Visible;
+                foreach (var r in live.All) if (r != null) r.forceRenderingOff = !pose.Visible;
             }
+            if (!pose.Visible) continue;
+            foreach (var (data, part, axle, side) in live.Parts)
+            {
+                if (part == null) continue;
+                var p = ReplayPoses.At(data.Keys, time);
+                var rotation = Q(p.Rotation);
+                if (data.Radius > 0) rotation *= Quaternion.AngleAxis(ReplayPoses.WheelTurn(live.Rolled, time, side, data.Radius), axle);
+                part.SetLocalPositionAndRotation(V(p.Position), rotation);
+            }
+            if (live.Probe != null) live.ProbeAt = live.Probe.position;
         }
+    }
+
+    /// The game's effects on the replay's tanks (engine smoke) and the recorded gun flashes, run on by the replay's own
+    /// time while the battle is held still (time scale 0): a paused replay holds them too.
+    void ReplayEffectsStep()
+    {
+        float dt = Math.Clamp(replayTime - replayEffectsAt, 0, 0.1f);
+        // Flashes the playhead passed, playing on (not when it jumps).
+        if (visualReplay is { } replay && replayEffectsAt >= 0 && replayTime > replayEffectsAt && replayTime - replayEffectsAt < 1)
+            foreach (var e in replay.Effects)
+                if (e.Time > replayEffectsAt && e.Time <= replayTime) Guard.Run("replay gun flash", () => PlayFlash(e));
+        replayEffectsAt = replayTime;
+        for (int i = replayFlashes.Count - 1; i >= 0; i--)
+            if (replayFlashes[i].Flash == null || replayTime < replayFlashes[i].Born || replayTime > replayFlashes[i].Born + 4)
+            { if (replayFlashes[i].Flash != null) Destroy(replayFlashes[i].Flash); replayFlashes.RemoveAt(i); }
+        if (dt <= 0 || Time.timeScale > 0) return; // running time moves them itself
+        foreach (var live in replayLive)
+        {
+            foreach (var vfx in live.Smoke) if (vfx != null) vfx.Simulate(dt, 1);
+            foreach (var ps in live.Particles) if (ps != null) ps.Simulate(dt, true, false, false);
+        }
+        foreach (var (_, vfx, _) in replayFlashes) if (vfx != null) vfx.Simulate(dt, 1);
+    }
+
+    /// A recorded gun flash: the game's effect for that calibre (found loaded by its name), at the gun on the posed tank.
+    void PlayFlash(ReplayEffect e)
+    {
+        var live = replayLive.FirstOrDefault(l => l.Actor.Unit == e.Unit);
+        if (live?.Tank == null) return;
+        flashAssets ??= Resources.FindObjectsOfTypeAll<UnityEngine.VFX.VisualEffectAsset>().Where(a => a != null)
+            .GroupBy(a => a.name).ToDictionary(g => g.Key, g => g.First());
+        if (!flashAssets.TryGetValue(e.Asset, out var asset) || asset == null)
+        {
+            if (!flashMissingTold) { flashMissingTold = true; Trace.Write($"replay: the gun flash effect '{e.Asset}' isn't loaded; shots show no flash"); }
+            return;
+        }
+        var t = live.Tank.transform;
+        var o = new GameObject("Replay gun flash");
+        o.transform.SetPositionAndRotation(t.TransformPoint(new Vector3(e.Position[0], e.Position[1], e.Position[2])),
+            t.rotation * new Quaternion(e.Rotation[0], e.Rotation[1], e.Rotation[2], e.Rotation[3]));
+        o.transform.localScale = Vector3.one * e.Scale;
+        var vfx = o.AddComponent<UnityEngine.VFX.VisualEffect>();
+        vfx.visualEffectAsset = asset;
+        vfx.Play();
+        replayFlashes.Add((o, vfx, e.Time));
     }
 
     Material ReplayMaterial(ReplaySurface surface)

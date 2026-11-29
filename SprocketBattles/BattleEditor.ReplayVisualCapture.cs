@@ -1,6 +1,7 @@
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Sprocket.Vehicles;
 using Sprocket.Vehicles.AssetManagement;
+using Sprocket.Vehicles.Tracks;
 using Sprocket.Vehicles.Tracks.Belts;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -16,14 +17,13 @@ public sealed partial class BattleEditor
         for (int i = 0; i < count; i++) yield return list[i];
     }
 
-    /// Version 4: the tank's own parts (each VehicleObject, by its GUID) posed relative to the tank, and its track belts'
-    /// segments. No models are copied: a replay spawns the same designs again and poses them, so every plate, paint
-    /// layer and decal is the game's own (copied models were capped, and decals were never copied at all).
-    void CapturePoses(Capture c, CapturedActor actor)
+    /// Version 4: the battle's own tank, posed again on playback. Every transform under it is watched by its place (the
+    /// game turns turrets and guns, and moves wheels and suspension arms, by moving transforms; on 0.2.57 neither the
+    /// parts' GUID transforms nor the renderer register carried a turret's turn), and its track belts' segments recorded.
+    void CapturePoses(Capture c, CapturedActor actor, float at)
     {
         var tank = actor.Tank;
         var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
-        var known = new HashSet<string>(StringComparer.Ordinal);
         int? Geometry(Mesh mesh) // a belt segment's mesh, kept once for every belt using it
         {
             if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > 65535 || mesh.subMeshCount > 64) return null;
@@ -41,33 +41,36 @@ public sealed partial class BattleEditor
             c.Meshes[mesh.Pointer] = index;
             return index;
         }
-        foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
+        // The wheels, by the game's tracks: their spin is worked out on playback from how far the tank rolled.
+        var wheels = new Dictionary<IntPtr, float>();
+        foreach (var track in root.GetComponentsInChildren<TrackAssembly>(true))
+            if (track?.trackWheels is { } list)
+                for (int i = 0; i < list.Count; i++)
+                    if (list[i] is { } wheel && wheel.transform != null && wheel.radius > 0.01f) wheels[wheel.transform.Pointer] = wheel.radius;
+        foreach (var (t, place) in Places(root.transform))
         {
-            if (part == null || string.IsNullOrEmpty(part.GUID) || !known.Add(part.GUID)) continue; // found again by its GUID only
-            if (c.Parts >= ReplayData.MaxParts || c.Keys + 1 >= ReplayData.MaxKeys) { c.Data.Simplified = true; break; }
-            var data = new ReplayPart { Mesh = -1, Key = part.GUID };
-            data.Keys.Add(ReplayKey(part.transform, tank.transform, 0, part.gameObject.activeInHierarchy)); c.Keys++;
-            actor.Data.Parts.Add(data); actor.Parts.Add((part.transform, null, null, data)); c.Parts++;
-        }
-        // The visible models, by their place in the renderer register (the same for the same design): on 0.2.57 these
-        // carry a turret's turn, which the parts' own transforms don't (a replay's turret stayed put).
-        int models = 0;
-        if (VehicleVisualGateway(tank)?.RendererRegister?.Groups is { } groups)
-        {
-            int index = -1;
-            foreach (var group in ReplayEach(groups))
-            {
-                index++;
-                if (group?.lods is not { } lods || lods.Length == 0 || lods[0]?.Renderer is not { } renderer) continue;
-                if (c.Parts >= ReplayData.MaxParts || c.Keys + 1 >= ReplayData.MaxKeys) { c.Data.Simplified = true; break; }
-                var data = new ReplayPart { Mesh = -1, Key = "g:" + index };
-                data.Keys.Add(ReplayKey(renderer.transform, tank.transform, 0, group.visible)); c.Keys++;
-                actor.Data.Parts.Add(data); actor.Parts.Add((renderer.transform, renderer, group, data)); c.Parts++; models++;
-            }
+            if (t.Pointer == tank.transform.Pointer) continue;
+            t.GetLocalPositionAndRotation(out var p, out var q);
+            wheels.TryGetValue(t.Pointer, out float radius);
+            actor.Joints.Add(new CapturedJoint { Transform = t, Key = place, Position = p, Rotation = q, Radius = radius, Checked = at,
+                Hot = radius > 0 || t.GetComponent<Rigidbody>() != null || t.GetComponent<VehicleObject>() != null });
         }
         foreach (var belt in TankBelts(root))
             if (!CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
-        Trace.Write($"replay parts {actor.Data.Unit}: {actor.Data.Parts.Count - models} parts, {models} models, {actor.Belts.Count} belts");
+        Trace.Write($"replay parts {actor.Data.Unit}: {actor.Joints.Count} transforms watched ({actor.Joints.Count(j => j.Hot)} every sample), "
+            + $"{wheels.Count} wheels, {actor.Belts.Count} belts");
+    }
+
+    /// Every transform under `root` with its place: sibling indexes down from it ("t:0/3/12"), the same for the same design.
+    static IEnumerable<(Transform T, string Place)> Places(Transform root, string place = "t:")
+    {
+        for (int i = 0; i < root.childCount; i++)
+        {
+            var child = root.GetChild(i);
+            if (child == null) continue;
+            yield return (child, place + i);
+            foreach (var below in Places(child, place + i + "/")) yield return below;
+        }
     }
 
     static IVehicleGateway? VehicleVisualGateway(VehicleBehaviour tank)

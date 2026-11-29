@@ -159,7 +159,7 @@ public sealed partial class BattleEditor : MonoBehaviour
                     if (Menu.Opening is { } picked)
                     {
                         Menu.Opening = null;
-                        replayReturn = null;
+                        if (picked.Cinema?.Replay == null) replayReturn = null; // a replay opened from a battle keeps the way back
                         SetEditorFile(picked, Tab.Tanks);
                         if (selectAfterOpen is { } id) { selectAfterOpen = null; Select(file.Units.FirstOrDefault(u => u.Id == id)); }
                         Say(string.Equals(picked.Map, map, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(picked.Map)

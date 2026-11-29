@@ -17,6 +17,8 @@
 - Replays record each tank part's pose and show the battle's own tanks, spawned again from their designs: every
   part, decal and paint layer as the game draws them. Copied models were capped (big battles lost parts and paint)
   and decals were never copied. Older recordings still play their copied models.
+- Replays: turrets, guns, suspension and wheels move as recorded (wheels turn as far as the tank rolled), gun
+  flashes and engine smoke play, and "Back to the battle" reopens the battle you came from.
 - Career mode (work in progress since 0.18.2): a design company in its country's war, with research, contracts
   and a world map.
 - The look follows the base game's screens: black see-through panels with square corners, orange small-caps
