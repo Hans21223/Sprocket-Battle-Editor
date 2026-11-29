@@ -9,10 +9,10 @@ public sealed partial class BattleEditor
 {
     sealed class CapturedBelt
     {
-        internal TrackBelt Belt = null!;
+        internal TrackBelt? Belt; // the game's belt part, where it still has one (not on 0.2.57)
         internal TrackBeltInstancedRenderer Renderer = null!;
         internal int Variant;
-        internal bool Stopped;
+        internal bool Stopped, Local; // Local: its segments are kept relative to the renderer's parent, not the world
         internal ReplayBelt Data = new();
     }
     sealed class BeltVisual
@@ -25,16 +25,13 @@ public sealed partial class BattleEditor
     readonly List<(TrackBeltInstancedRenderer Renderer, bool Visible)> hiddenBelts = new();
     readonly List<BeltVisual> replayBelts = new();
 
-    bool CaptureInstancedBelt(Capture c, CapturedActor actor, TrackBelt belt, Func<Mesh, int?> geometry)
+    bool CaptureInstancedBelt(Capture c, CapturedActor actor, TrackBeltInstancedRenderer renderer, TrackBelt? belt, Func<Mesh, int?> geometry)
     {
-        if (belt.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is not { } renderer)
-        {
-            Trace.Write($"replay belt: drawn by {(belt.beltRenderer == null ? "nothing" : belt.beltRenderer.TryCast<Sprocket.ContinuousTracks.TrackBeltRenderer>() != null ? "TrackBeltRenderer" : "another renderer")}, not recorded");
-            return false;
-        }
         try
         {
-            if (renderer._transformBuffers is not { } buffers || renderer._variantCountCache is not { } counts) return false;
+            if (renderer._transformBuffers is not { } buffers || renderer._variantCountCache is not { } counts)
+            { Trace.Write("replay belt: its renderer has drawn nothing yet"); return false; }
+            bool local = BeltIsLocal(actor, renderer, buffers);
             for (int variant = 0; variant < Math.Min(buffers.Length, counts.Length); variant++)
             {
                 int count = counts[variant];
@@ -46,16 +43,28 @@ public sealed partial class BattleEditor
                     if ((mesh = renderer.GetMeshForLOD(variant, lod)) != null && (index = geometry(mesh)) != null) break;
                 if (index == null) { c.Data.Simplified = true; continue; }
                 var data = new ReplayBelt { Count = count, Mesh = index.Value,
-                    Surface = CaptureSurface(c, belt.segmentMaterialOverride?.Material ?? belt.segmentMaterial?.Material ?? renderer.material) };
-                var captured = new CapturedBelt { Belt = belt, Renderer = renderer, Variant = variant, Data = data };
+                    Surface = CaptureSurface(c, belt?.segmentMaterialOverride?.Material ?? belt?.segmentMaterial?.Material ?? renderer.material) };
+                var captured = new CapturedBelt { Belt = belt, Renderer = renderer, Variant = variant, Data = data, Local = local };
                 CaptureBeltFrame(c, actor, captured, 0, true);
                 if (data.Frames.Count == 0) { c.Data.Simplified = true; continue; }
                 actor.Data.Belts.Add(data); actor.Belts.Add(captured);
             }
-            Trace.Write($"replay belts {actor.Data.Unit}: {actor.Data.Belts.Sum(b => b.Count)} instanced segments");
+            Trace.Write($"replay belts {actor.Data.Unit}: {actor.Data.Belts.Sum(b => b.Count)} instanced segments{(local ? ", kept by their track" : "")}");
             return true; // Editor segment renderers are inactive proxies when the instanced renderer owns the belt.
         }
         catch (Exception ex) { c.Data.Simplified = true; Trace.Write("replay instanced belt: " + ex.Message); return false; }
+    }
+
+    /// Whether a belt's segment matrices are relative to the renderer's parent rather than the world: its first segment
+    /// is read both ways, and the one that lands by the tank wins.
+    static bool BeltIsLocal(CapturedActor actor, TrackBeltInstancedRenderer renderer, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<GraphicsBuffer> buffers)
+    {
+        if (renderer.parent == null || buffers.Length == 0 || buffers[0] is not { } buffer || buffer.stride < 64) return false;
+        var bytes = ReplayBuffer(buffer);
+        if (bytes.Length < 64) return false;
+        var first = new Vector3(BitConverter.ToSingle(bytes, 48), BitConverter.ToSingle(bytes, 52), BitConverter.ToSingle(bytes, 56));
+        var tank = actor.Tank.transform.position;
+        return Vector3.Distance(renderer.parent.TransformPoint(first), tank) < Vector3.Distance(first, tank);
     }
 
     void CaptureBeltFrame(Capture c, CapturedActor actor, CapturedBelt belt, float at, bool alive)
@@ -64,7 +73,7 @@ public sealed partial class BattleEditor
         try
         {
             var data = belt.Data;
-            bool visible = alive && belt.Belt != null && belt.Belt.segmentsVisible;
+            bool visible = alive && (belt.Belt == null || belt.Belt.segmentsVisible);
             byte[] packed;
             if (!visible && data.Frames.Count > 0) packed = data.Frames[^1].Data;
             else
@@ -73,6 +82,7 @@ public sealed partial class BattleEditor
                 if (buffer == null || buffer.stride < 64 || buffer.count < data.Count) throw new InvalidDataException("Missing live belt transform buffer.");
                 var bytes = ReplayBuffer(buffer);
                 var m = actor.Tank.transform.worldToLocalMatrix;
+                if (belt.Local && belt.Renderer.parent != null) m = m * belt.Renderer.parent.localToWorldMatrix;
                 var toHull = new System.Numerics.Matrix4x4(m.m00, m.m10, m.m20, m.m30, m.m01, m.m11, m.m21, m.m31,
                     m.m02, m.m12, m.m22, m.m32, m.m03, m.m13, m.m23, m.m33);
                 var floats = ReplayMedia.BeltPoses(bytes, buffer.stride, data.Count, toHull);
@@ -117,9 +127,22 @@ public sealed partial class BattleEditor
     {
         var tank = root.GetComponentInChildren<VehicleBehaviour>(true);
         var visualRoot = tank != null ? VehicleVisualGateway(tank)?.gameObject ?? root : root;
-        foreach (var belt in TankBelts(visualRoot))
-            if (belt.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is { } renderer && !hiddenBelts.Any(b => b.Renderer.Pointer == renderer.Pointer))
+        foreach (var (renderer, _) in TankBeltRenderers(visualRoot))
+            if (!hiddenBelts.Any(b => b.Renderer.Pointer == renderer.Pointer))
             { hiddenBelts.Add((renderer, renderer.visible)); renderer.visible = false; }
+    }
+
+    /// A tank's instanced belt renderers, with the game's belt part where it still has one. On 0.2.57 the belts are
+    /// neither under the tank nor among its parts: only its tracks' controllers know their renderers.
+    static List<(TrackBeltInstancedRenderer Renderer, TrackBelt? Belt)> TankBeltRenderers(GameObject root)
+    {
+        var found = new List<(TrackBeltInstancedRenderer, TrackBelt?)>();
+        var seen = new HashSet<IntPtr>();
+        foreach (var belt in TankBelts(root))
+            if (belt.beltRenderer?.TryCast<TrackBeltInstancedRenderer>() is { } renderer && seen.Add(renderer.Pointer)) found.Add((renderer, belt));
+        foreach (var track in root.GetComponentsInChildren<Sprocket.Vehicles.Tracks.TrackAssembly>(true))
+            if (track?.Controller?.BeltRenderer?.TryCast<TrackBeltInstancedRenderer>() is { } renderer && seen.Add(renderer.Pointer)) found.Add((renderer, null));
+        return found;
     }
 
     /// A tank's track belts. On 0.2.57 they aren't in their parts' component lists (a recording found none), so they're
@@ -137,8 +160,6 @@ public sealed partial class BattleEditor
             foreach (var component in ReplayEach(part.Components)) Add(component?.TryCast<TrackBelt>());
         }
         foreach (var belt in root.GetComponentsInChildren<TrackBelt>(true)) Add(belt);
-        // 0.2.57: the belts aren't under the tank or among its parts' components; its tracks know them.
-        foreach (var track in root.GetComponentsInChildren<Sprocket.Vehicles.Tracks.TrackAssembly>(true)) Add(track?.belt);
         foreach (var belt in UnityEngine.Object.FindObjectsOfType<TrackBelt>())
             if (belt != null && belt.vehicleObject != null && parts.Contains(belt.vehicleObject.Pointer)) Add(belt);
         return found;

@@ -53,8 +53,13 @@ public sealed partial class BattleEditor
             actor.Joints.Add(new CapturedJoint { Transform = t, Key = place, Position = p, Rotation = q, Radius = radius, Checked = at,
                 Hot = radius > 0 || t.GetComponent<Rigidbody>() != null || t.GetComponent<VehicleObject>() != null });
         }
-        foreach (var belt in TankBelts(root))
-            if (!CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
+        var belts = TankBeltRenderers(root);
+        foreach (var (renderer, belt) in belts)
+            if (!CaptureInstancedBelt(c, actor, renderer, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
+        if (belts.Count == 0)
+            Trace.Write("replay belts: none drawn instanced; its tracks' belt renderers: " + string.Join(", ", root.GetComponentsInChildren<TrackAssembly>(true)
+                .Select(t => t?.Controller is not { } controller ? "no controller" : controller.BeltRenderer is not { } drawn ? "none"
+                    : drawn.TryCast<Il2CppSystem.Object>()?.GetIl2CppType()?.Name ?? "?")));
         Trace.Write($"replay parts {actor.Data.Unit}: {actor.Joints.Count} transforms watched ({actor.Joints.Count(j => j.Hot)} every sample), "
             + $"{wheels.Count} wheels, {actor.Belts.Count} belts, exhaust smoke {(actor.Exhaust is { } e && e.Effect.HasFloat(e.Rate) ? "found" : "not found")}");
     }

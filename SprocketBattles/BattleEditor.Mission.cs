@@ -320,7 +320,10 @@ public sealed partial class BattleEditor
     {
         var m = M;
         float width = Math.Min(600, Ui.W - Side - 40 - 60 - Inspector);
-        var box = Ui.Panel(new Rect(Ui.W - 24 - Inspector - width, Bar + 12, width, Ui.H - Bar - 12 - 42));
+        const float card = 2 * Ui.Row + 3 * Ui.Gap + 8;
+        // As tall as its rules, no taller than the screen: no rules is one line, not a column over the map.
+        float height = Math.Min(Ui.H - Bar - 12 - 42, 2 * Ui.Pad + 48 + (m.Rules.Count == 0 ? 44 : m.Rules.Count * card));
+        var box = Ui.Panel(new Rect(Ui.W - 24 - Inspector - width, Bar + 12, width, height));
         var r = box.Inset(Ui.Pad);
         var head = r.TakeTop(28);
         Ui.Button(head.TakeRight(110, 0), "+ Add rule", () =>
@@ -341,7 +344,6 @@ public sealed partial class BattleEditor
         var conditions = Mission.Conditions.ToList();
         var actions = Mission.Actions.ToList();
         var teams = new[] { "Team 1", "Team 2" };
-        const float card = 2 * Ui.Row + 3 * Ui.Gap + 8;
         Ui.List(r, "rules", m.Rules.Count, card, (i, area) =>
         {
             var rule = m.Rules[i];
