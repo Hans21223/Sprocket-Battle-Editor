@@ -68,6 +68,11 @@ internal static class ReplayTests
         var flashed = Recording().Battle.Cinema!.Replay!;
         flashed.Effects.Add(new ReplayEffect { Time = 1, Unit = "u1", Asset = "Flash" });
         Check(flashed.Check(new[] { "u1" }) == null, "a recorded gun flash is kept");
+        var smoky = Recording().Battle.Cinema!.Replay!;
+        smoky.Actors[0].Smoke.AddRange(new[] { new ReplaySmokeKey { Time = 1, Rate = 10, Richness = 0 }, new ReplaySmokeKey { Time = 3, Rate = 30, Richness = 1 } });
+        Check(smoky.Check(new[] { "u1" }) == null && ReplayPoses.SmokeAt(smoky.Actors[0].Smoke, 2) == (20, 0.5f)
+            && ReplayPoses.SmokeAt(smoky.Actors[0].Smoke, 0).Rate == 10, "the engine's smoke plays between its recorded keys");
+        Invalid(r => r.Actors[0].Smoke.AddRange(new[] { new ReplaySmokeKey { Time = 2 }, new ReplaySmokeKey { Time = 2 } }), "smoke keys go forward in time");
         // Wheels roll as far as their side of the tank went: 1 m on a 0.5 m wheel is 2 radians; turning right on the
         // spot, the left side rolls forward and the right side back.
         static ReplayPoseKey Drive(float at, float z, float yaw) => new() { Time = at, Position = new[] { 0f, 0f, z },

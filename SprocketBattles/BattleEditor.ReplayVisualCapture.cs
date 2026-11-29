@@ -41,12 +41,10 @@ public sealed partial class BattleEditor
             c.Meshes[mesh.Pointer] = index;
             return index;
         }
-        // The wheels, by the game's tracks: their spin is worked out on playback from how far the tank rolled.
+        // The wheels' spin is worked out on playback from how far the tank rolled.
         var wheels = new Dictionary<IntPtr, float>();
-        foreach (var track in root.GetComponentsInChildren<TrackAssembly>(true))
-            if (track?.trackWheels is { } list)
-                for (int i = 0; i < list.Count; i++)
-                    if (list[i] is { } wheel && wheel.transform != null && wheel.radius > 0.01f) wheels[wheel.transform.Pointer] = wheel.radius;
+        foreach (var (wheel, size) in TankWheels(root)) wheels[wheel.Pointer] = size;
+        actor.Exhaust = TankExhausts(root).Select(e => ((UnityEngine.VFX.VisualEffect, int, int)?)e).FirstOrDefault();
         foreach (var (t, place) in Places(root.transform))
         {
             if (t.Pointer == tank.transform.Pointer) continue;
@@ -58,7 +56,28 @@ public sealed partial class BattleEditor
         foreach (var belt in TankBelts(root))
             if (!CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) c.Data.Simplified = true;
         Trace.Write($"replay parts {actor.Data.Unit}: {actor.Joints.Count} transforms watched ({actor.Joints.Count(j => j.Hot)} every sample), "
-            + $"{wheels.Count} wheels, {actor.Belts.Count} belts");
+            + $"{wheels.Count} wheels, {actor.Belts.Count} belts, exhaust smoke {(actor.Exhaust is { } e && e.Effect.HasFloat(e.Rate) ? "found" : "not found")}");
+    }
+
+    /// The tank's wheels by the game's tracks, with their radius.
+    static IEnumerable<(Transform Wheel, float Radius)> TankWheels(GameObject root)
+    {
+        foreach (var track in root.GetComponentsInChildren<TrackAssembly>(true))
+            if (track?.trackWheels is { } list)
+                for (int i = 0; i < list.Count; i++)
+                    if (list[i] is { } wheel && wheel.transform != null && wheel.radius > 0.01f) yield return (wheel.transform, wheel.radius);
+    }
+
+    /// The tank's exhaust smoke (under it, or the game's own following its body), with its rate and darkness ids.
+    static IEnumerable<(UnityEngine.VFX.VisualEffect Effect, int Rate, int Richness)> TankExhausts(GameObject root)
+    {
+        var found = root.GetComponentsInChildren<Sprocket.Vehicles.Exhausts.ExhaustEffect>(true).ToList();
+        if (found.Count == 0)
+            found = FindObjectsOfType<Sprocket.Vehicles.Exhausts.ExhaustEffect>()
+                .Where(e => e != null && e.body != null && e.body.transform.IsChildOf(root.transform)).ToList();
+        foreach (var e in found)
+            if (e?.visualEffect is { } vfx)
+                yield return (vfx, Shader.PropertyToID(e.ratePropertyReference ?? "-"), Shader.PropertyToID(e.richnessPropertyReference ?? "-"));
     }
 
     /// Every transform under `root` with its place: sibling indexes down from it ("t:0/3/12"), the same for the same design.

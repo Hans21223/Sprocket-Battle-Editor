@@ -234,18 +234,9 @@ public sealed partial class BattleEditor
             var more = r.TakeTop(Ui.Row).Columns(2);
             Ui.Button(more[0], "Recordings", ListReplays, tip: "Open another recorded replay");
             Ui.Button(more[1], "Saved edits", LoadSaved, tip: "Open replay edits saved on this map");
-            // A version 4 replay is a battle of its own (its tanks spawned and posed): back opens the battle again.
-            bool inPlace = CanReturnFromReplay && c.Replay!.VisualVersion < 4;
-            Ui.Button(r.TakeTop(Ui.Row), replayReturn != null ? "Back to the battle" : "Main menu", () =>
-            {
-                if (inPlace) BackFromReplay();
-                else if (replayReturn is { } battle)
-                {
-                    replayReturn = null; replayToOpen = battle;
-                    if (!ReturnToMainMenu()) { replayToOpen = null; replayReturn = battle; }
-                }
-                else ReturnToMainMenu();
-            }, tip: replayReturn != null ? $"Back to editing {replayReturn.Name}" : "Leave for the main menu");
+            var back = ReplayBack;
+            Ui.Button(r.TakeTop(Ui.Row), back != null ? "Back to the battle" : "Main menu", BackToBattle,
+                tip: back != null ? $"Back to editing {back.Name} ({Plugin.EditorKey})" : "Its battle isn't saved: leave for the main menu");
         }
         else Ui.Button(r.TakeTop(Ui.Row), "Recorded replays", ListReplays, Ui.Look.Quiet, tip: "Open a recording to film it with your cameras");
         r.TakeTop(2);

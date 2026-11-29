@@ -182,6 +182,7 @@ public sealed partial class BattleEditor : MonoBehaviour
         {
             if (recordingReplay != null) StopReplayCapture(true);
             else if (previewing) StopPreview();
+            else if (editing && ReplayBack != null) BackToBattle(); // a replay's own battle isn't one to play
             else if (editing) Leave(allowReturn: true);
             else if (cinemaPlaying) { StopCinema("stopped"); ResumeEditor(); }
             else ResumeEditor();
@@ -1100,7 +1101,8 @@ public sealed partial class BattleEditor : MonoBehaviour
         Ui.Label(r.TakeLeft(210), $"{Short(map, 22)} · {file.Units.Count} tanks", Ui.Small, Ui.Dim);
         if (replay) Ui.Label(r.TakeLeft(180), "Replay editor", Ui.Heading, Ui.Amber, bold: true);
         else Ui.Tabs(r.TakeLeft(360).Inset(0, -8), new[] { "Tanks", "Mission", "Cinematic" }, (int)tab, i => SwitchTab((Tab)i));
-        Ui.Label(r.TakeRight(150), $"{Plugin.EditorKey}: back to the battle", Ui.Small, Ui.Dim, Ui.Right);
+        Ui.Label(r.TakeRight(150), !replay || ReplayBack != null ? $"{Plugin.EditorKey}: back to the battle" : $"{Plugin.EditorKey}: leave the editor",
+            Ui.Small, Ui.Dim, Ui.Right);
         Ui.Button(r.TakeRight(110), replay ? "Preview" : "Play", Play, Ui.Look.Primary,
             tip: replay ? "Save, then watch the replay through your cameras (Enter)" : "Save, then play this battle (Enter)");
         Ui.Button(r.TakeRight(84), "Save", Save, tip: "Save this battle (Ctrl+S)");

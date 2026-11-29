@@ -80,6 +80,9 @@ public sealed class ReplayData
             if (actor == null || string.IsNullOrWhiteSpace(actor.Unit) || !ids.Contains(actor.Unit) || !seen.Add(actor.Unit)
                 || actor.Parts == null || actor.Belts == null || !Track(actor.Keys)) return invalid;
             if (!ReplayMedia.CheckBelts(actor.Belts, this, ref beltBytes, ref beltDecoded, ref beltSegments)) return invalid;
+            if (actor.Smoke == null || actor.Smoke.Any(k => k == null || !float.IsFinite(k.Time) || k.Time < 0 || k.Time > Duration
+                || !Finite(k.Rate) || !Finite(k.Richness)) || actor.Smoke.Zip(actor.Smoke.Skip(1)).Any(k => k.Second.Time <= k.First.Time)
+                || (keys += actor.Smoke.Count) > MaxKeys) return invalid;
             parts += actor.Parts.Count;
             if (parts > MaxParts) return invalid;
             foreach (var part in actor.Parts)
@@ -135,6 +138,14 @@ public sealed class ReplayActor
     public List<ReplayPoseKey> Keys { get; set; } = new();
     public List<ReplayPart> Parts { get; set; } = new();
     public List<ReplayBelt> Belts { get; set; } = new();
+    /// The engine's exhaust as the game drew it, kept when it changed.
+    public List<ReplaySmokeKey> Smoke { get; set; } = new();
+}
+public sealed class ReplaySmokeKey
+{
+    public float Time { get; set; }
+    public float Rate { get; set; }
+    public float Richness { get; set; }
 }
 public sealed class ReplayPart
 {
@@ -186,6 +197,16 @@ internal static class ReplayPoses
         if (a.Visible != b.Visible) blend = 0;
         return new(Vector3.Lerp(V(a.Position), V(b.Position), blend), Quaternion.Slerp(Q(a.Rotation), Q(b.Rotation), blend),
             Vector3.Lerp(V(a.Scale), V(b.Scale), blend), a.Visible);
+    }
+
+    /// The exhaust's smoke rate and darkness at `time`, between its recorded keys (there's at least one).
+    internal static (float Rate, float Richness) SmokeAt(IReadOnlyList<ReplaySmokeKey> keys, float time)
+    {
+        int lo = 0, hi = keys.Count - 1;
+        while (lo < hi) { int m = (lo + hi + 1) / 2; if (keys[m].Time <= time) lo = m; else hi = m - 1; }
+        var a = keys[lo]; var b = keys[Math.Min(lo + 1, keys.Count - 1)];
+        float f = b.Time > a.Time ? Math.Clamp((time - a.Time) / (b.Time - a.Time), 0, 1) : 0;
+        return (a.Rate + (b.Rate - a.Rate) * f, a.Richness + (b.Richness - a.Richness) * f);
     }
 
     const float RollStep = 0.05f;

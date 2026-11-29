@@ -34,6 +34,7 @@ public sealed partial class BattleEditor
         internal ReplayActor Data = new();
         internal readonly List<CapturedJoint> Joints = new();
         internal readonly List<CapturedBelt> Belts = new();
+        internal (UnityEngine.VFX.VisualEffect Effect, int Rate, int Richness)? Exhaust;
     }
     /// A transform under a recorded tank, watched for the game moving it (its local pose): a turret, a gun, a wheel's or
     /// a suspension arm's travel. It becomes a recorded part once it moves; a wheel's spin is left to playback (Radius).
@@ -168,6 +169,16 @@ public sealed partial class BattleEditor
                     j.Position = p; j.Rotation = q; j.Checked = at;
                 }
             else if (alive) c.Data.Simplified = true;
+            // The engine's smoke as the game drew it (its rate and darkness), kept when it changes.
+            if (alive && actor.Exhaust is { } exhaust && exhaust.Effect != null && exhaust.Effect.HasFloat(exhaust.Rate))
+            {
+                float rate = exhaust.Effect.GetFloat(exhaust.Rate);
+                float dark = exhaust.Effect.HasFloat(exhaust.Richness) ? exhaust.Effect.GetFloat(exhaust.Richness) : 0;
+                var smoke = actor.Data.Smoke;
+                if (smoke.Count == 0 || at - smoke[^1].Time >= 0.25f
+                    && (Math.Abs(rate - smoke[^1].Rate) > 0.05f * Math.Max(1, Math.Abs(smoke[^1].Rate)) || Math.Abs(dark - smoke[^1].Richness) > 0.05f))
+                { smoke.Add(new ReplaySmokeKey { Time = at, Rate = rate, Richness = dark }); c.Keys++; }
+            }
             foreach (var belt in actor.Belts) CaptureBeltFrame(c, actor, belt, at, alive);
         }
         c.Samples++;
@@ -227,7 +238,8 @@ public sealed partial class BattleEditor
             SavedFiles.Write(path, c.Recording.ToJson(), overwrite: false);
             try { ReplaySummary.Write(path, c.Recording); }
             catch (Exception ex) { Trace.Write($"replay list metadata: {ex.Message}"); }
-            Trace.Write($"replay: saved {path}, {c.Data.Duration:0.0} s, {c.Keys} pose samples, {c.Data.Actors.Sum(a => a.Belts.Sum(b => b.Count))} track segments, {c.Data.Sounds.Count} sounds, {c.Data.Surfaces.Count} materials");
+            Trace.Write($"replay: saved {path}, {c.Data.Duration:0.0} s, {c.Keys} pose samples, {c.Data.Actors.Sum(a => a.Belts.Sum(b => b.Count))} track segments, {c.Data.Sounds.Count} sounds, {c.Data.Surfaces.Count} materials, "
+                + $"{c.Data.Actors.Sum(a => a.Parts.Count)} moving parts, {c.Data.Effects.Count} gun flashes, {c.Data.Actors.Sum(a => a.Smoke.Count)} smoke keys");
             if (edit && Battle.Mode is { } mode && mode.GetInstanceID() == c.Owner && mode.gameObject.scene.handle == c.Scene)
             {
                 Enter(mode);

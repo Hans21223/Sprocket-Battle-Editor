@@ -71,10 +71,12 @@ public sealed partial class BattleEditor
     {
         if (!editing || replayLive.Count == 0) return;
         foreach (var live in replayLive)
-            if (live.Probe != null && !live.Drifted && Vector3.Distance(live.Probe.position, live.ProbeAt) > 0.01f)
+            if (live.Probe != null && !live.Drifted && (Vector3.Distance(live.Probe.position, live.ProbeAt) > 0.01f
+                || Quaternion.Angle(live.Probe.rotation, live.ProbeTurn) > 1))
             {
                 live.Drifted = true;
-                Trace.Write($"replay {live.Actor.Unit}: the game moved '{live.Probe.name}' {Vector3.Distance(live.Probe.position, live.ProbeAt):0.00} m back since it was posed; it's posed again every frame");
+                Trace.Write($"replay {live.Actor.Unit}: the game moved '{live.Probe.name}' {Vector3.Distance(live.Probe.position, live.ProbeAt):0.00} m, "
+                    + $"{Quaternion.Angle(live.Probe.rotation, live.ProbeTurn):0} deg since it was posed; it's posed again every frame");
             }
         ReplayLiveAt(replayTime);
         ReplayEffectsStep();
@@ -128,6 +130,32 @@ public sealed partial class BattleEditor
             if (file.Cinema.Cameras.All(c => c.Keys.Count == 0) && view != null) AddCamKey();
             ViewAt(0);
         }
+    }
+
+    (string Name, BattleFile? Battle)? replaySource;
+
+    /// Where a replay goes back to: the battle it was opened from, or else the saved battle it was recorded from
+    /// ("<battle> replay <date>"), so a replay opened from the menu has its way back too.
+    BattleFile? ReplayBack => file.Cinema?.Replay == null ? null : replayReturn ?? ReplaySource();
+
+    BattleFile? ReplaySource()
+    {
+        if (replaySource is { } known && known.Name == file.Name) return known.Battle;
+        BattleFile? found = null;
+        var match = System.Text.RegularExpressions.Regex.Match(file.Name ?? "", @"^(.+) replay \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}$");
+        if (match.Success && Files.BattlePath(match.Groups[1].Value) is var path && File.Exists(path)) found = Files.ReadBattle(path);
+        replaySource = (file.Name ?? "", found);
+        return found;
+    }
+
+    /// Back to the battle from a replay: in place for an older replay (copied models) on its map; a version 4 replay
+    /// is a battle of its own (its tanks spawned and posed), so the battle opens again.
+    void BackToBattle()
+    {
+        if (CanReturnFromReplay && file.Cinema!.Replay!.VisualVersion < 4) { BackFromReplay(); return; }
+        if (ReplayBack is not { } battle) { ReturnToMainMenu(); return; }
+        var kept = replayReturn; replayReturn = null; replayToOpen = battle;
+        if (!ReturnToMainMenu()) { replayToOpen = null; replayReturn = kept; }
     }
 
     void BackFromReplay()
@@ -259,9 +287,12 @@ public sealed partial class BattleEditor
         internal UnityEngine.VFX.VisualEffect[] Smoke = Array.Empty<UnityEngine.VFX.VisualEffect>();
         internal ParticleSystem[] Particles = Array.Empty<ParticleSystem>();
         internal (float[] Forward, float[] Turn) Rolled;
+        internal (UnityEngine.VFX.VisualEffect Effect, int Rate, int Richness)[] Exhausts = Array.Empty<(UnityEngine.VFX.VisualEffect, int, int)>();
         internal Transform? Probe;
         internal Vector3 ProbeAt;
-        internal bool Drifted;
+        internal Quaternion ProbeTurn;
+        internal bool Drifted, SmokeTold;
+        internal float SmokeRun;
     }
     readonly List<Posed> replayLive = new();
     readonly List<(GameObject Flash, UnityEngine.VFX.VisualEffect Effect, float Born)> replayFlashes = new();
@@ -292,8 +323,11 @@ public sealed partial class BattleEditor
         var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
         var live = new Posed { Actor = actor, Tank = tank, All = VehicleVisualRenderers(root).ToArray(),
             Rolled = ReplayPoses.Rolled(actor.Keys, visualReplay?.Duration ?? 0),
-            Smoke = root.GetComponentsInChildren<UnityEngine.VFX.VisualEffect>(true).ToArray(),
-            Particles = root.GetComponentsInChildren<ParticleSystem>(true).ToArray() };
+            Exhausts = TankExhausts(root).ToArray(), Particles = root.GetComponentsInChildren<ParticleSystem>(true).ToArray() };
+        live.Smoke = root.GetComponentsInChildren<UnityEngine.VFX.VisualEffect>(true).Concat(live.Exhausts.Select(e => e.Effect))
+            .GroupBy(v => v.Pointer).Select(g => g.First()).ToArray();
+        // The replay's tank may not have its engine running: its smoke plays as recorded.
+        if (actor.Smoke.Count > 0) foreach (var (vfx, _, _) in live.Exhausts) vfx.Play();
         var recorded = new Dictionary<string, ReplayPart>(StringComparer.Ordinal);
         foreach (var part in actor.Parts) if (part.Key != null) recorded.TryAdd(part.Key, part);
         foreach (var (t, place) in Places(root.transform))
@@ -301,13 +335,24 @@ public sealed partial class BattleEditor
                 // A wheel turns about the tank's right (in its own space), as far as its side of the tank rolled.
                 live.Parts.Add((data, t, data.Radius > 0 ? t.InverseTransformDirection(tank.transform.right) : Vector3.zero,
                     data.Radius > 0 ? tank.transform.InverseTransformPoint(t.position).x : 0));
-        live.Probe = live.Parts.FirstOrDefault(p => p.Data.Radius == 0 && p.Data.Keys.Count > 2).Part;
+        // Wheels a recording didn't keep (older ones, or wheels that never bounced) turn too, as the tank rolled.
+        var posed = new HashSet<IntPtr>(live.Parts.Select(p => p.Part.Pointer));
+        foreach (var (wheel, radius) in TankWheels(root))
+            if (posed.Add(wheel.Pointer))
+            {
+                wheel.GetLocalPositionAndRotation(out var at, out var turn);
+                live.Parts.Add((new ReplayPart { Mesh = -1, Radius = radius, Keys = { LocalKey(at, turn, 0) } }, wheel,
+                    wheel.InverseTransformDirection(tank.transform.right), tank.transform.InverseTransformPoint(wheel.position).x));
+            }
+        // Watched for the game setting it back: a wheel if there is one, else a recorded moving part.
+        live.Probe = (live.Parts.FirstOrDefault(p => p.Data.Radius > 0).Part ?? live.Parts.FirstOrDefault(p => p.Data.Keys.Count > 2).Part);
         int bodies = 0;
         foreach (var body in root.GetComponentsInChildren<Rigidbody>(true)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; bodies++; }
         if (actor.Belts.Count > 0) HideInstancedBelts(root); // the recorded belts show instead
         replayLive.Add(live);
         Trace.Write($"replay {actor.Unit}: posing {live.Parts.Count} of {actor.Parts.Count} recorded parts ({live.Parts.Count(p => p.Data.Radius > 0)} wheels), "
-            + $"{bodies} bodies held, {live.Smoke.Length + live.Particles.Length} effects, {actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
+            + $"{bodies} bodies held, {live.Smoke.Length + live.Particles.Length} effects ({live.Exhausts.Length} exhausts, {actor.Smoke.Count} smoke keys), "
+            + $"{actor.Belts.Count} recorded belts; tank '{tank.name}' in '{root.name}'");
         return true;
     }
 
@@ -336,7 +381,7 @@ public sealed partial class BattleEditor
                 if (data.Radius > 0) rotation *= Quaternion.AngleAxis(ReplayPoses.WheelTurn(live.Rolled, time, side, data.Radius), axle);
                 part.SetLocalPositionAndRotation(V(p.Position), rotation);
             }
-            if (live.Probe != null) live.ProbeAt = live.Probe.position;
+            if (live.Probe != null) { live.ProbeAt = live.Probe.position; live.ProbeTurn = live.Probe.rotation; }
         }
     }
 
@@ -356,8 +401,24 @@ public sealed partial class BattleEditor
         if (dt <= 0 || Time.timeScale > 0) return; // running time moves them itself
         foreach (var live in replayLive)
         {
+            if (live.Actor.Smoke.Count > 0)
+            {
+                var (rate, dark) = ReplayPoses.SmokeAt(live.Actor.Smoke, replayTime);
+                foreach (var (vfx, rateId, darkId) in live.Exhausts)
+                {
+                    if (vfx == null) continue;
+                    if (vfx.HasFloat(rateId)) vfx.SetFloat(rateId, rate);
+                    if (vfx.HasFloat(darkId)) vfx.SetFloat(darkId, dark);
+                }
+            }
             foreach (var vfx in live.Smoke) if (vfx != null) vfx.Simulate(dt, 1);
             foreach (var ps in live.Particles) if (ps != null) ps.Simulate(dt, true, false, false);
+            if (!live.SmokeTold && (live.SmokeRun += dt) > 2)
+            {
+                live.SmokeTold = true;
+                Trace.Write($"replay {live.Actor.Unit}: after 2 s of playing, {live.Smoke.Where(v => v != null).Sum(v => v.aliveParticleCount)} effect particles "
+                    + $"({live.Exhausts.Where(e => e.Effect != null).Sum(e => e.Effect.aliveParticleCount)} exhaust smoke)");
+            }
         }
         foreach (var (_, vfx, _) in replayFlashes) if (vfx != null) vfx.Simulate(dt, 1);
     }
@@ -441,13 +502,16 @@ public sealed partial class BattleEditor
 
     void ReplayInfoPanel()
     {
-        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, CameraDetailsY, Inspector, 112));
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, CameraDetailsY, Inspector, 130));
         var r = box.Inset(Ui.Pad);
-        Ui.Label(r.TakeTop(24), $"Recording: {C.Replay!.Actors.Count} tanks, {C.Replay.Duration:0.0} s", Ui.Body, bold: true);
+        var replay = C.Replay!;
+        Ui.Label(r.TakeTop(24), $"Recording: {replay.Actors.Count} tanks, {replay.Duration:0.0} s", Ui.Body, bold: true);
         Ui.Label(r.TakeTop(40), "The tanks move as recorded. You edit the cameras, what they follow, and the cuts.", Ui.Small, Ui.Dim, wrap: true);
-        Ui.Label(r.TakeTop(20), C.Replay.VisualVersion < 4 ? "Older recording: copied models; record again for the real tanks."
-            : C.Replay.Simplified ? "Some tank parts were left out to keep the file small."
-            : C.Replay.AudioIncomplete ? "Some sounds couldn't be recorded (see the trace log)."
-            : $"{C.Replay.Sounds.Count} recorded sounds.", Ui.Small, C.Replay.Simplified ? Ui.Amber : Ui.Dim);
+        // Version 4 recordings made before transforms were watched kept only the parts' GUIDs: nothing of them moves.
+        bool old = replay.VisualVersion < 4 || replay.Actors.Any(a => a.Parts.Count > 0 && a.Parts.All(p => p.Key?.StartsWith("t:") != true));
+        Ui.Label(r.TakeTop(38), old ? "Recorded by an older version: turrets, guns and flashes don't show. Back to the battle and record it again."
+            : replay.Simplified ? "Some tank parts were left out to keep the file small."
+            : replay.AudioIncomplete ? "Some sounds couldn't be recorded (see the trace log)."
+            : $"{replay.Sounds.Count} sounds, {replay.Effects.Count} gun flashes recorded.", Ui.Small, old || replay.Simplified ? Ui.Amber : Ui.Dim, wrap: true);
     }
 }
