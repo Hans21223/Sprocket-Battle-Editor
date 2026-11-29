@@ -443,8 +443,6 @@ internal static class CustomMapBridge
     static void AdaptNativeAuthoring(Session s, Vector2 attackers, Vector2 defenders)
     {
         var spawn = CustomGround(s, attackers);
-        var toward = new Vector3(defenders.x - attackers.x, 0, defenders.y - attackers.y);
-        var facing = Quaternion.LookRotation(toward);
         var markers = new HashSet<IntPtr>();
         var locators = new HashSet<IntPtr>();
         foreach (var root in s.Controller.gameObject.scene.GetRootGameObjects())
@@ -464,7 +462,9 @@ internal static class CustomMapBridge
                 if (area == null || marker == null || marker.gameObject.scene.handle != s.Controller.gameObject.scene.handle
                     || !markers.Add(marker.Pointer)) continue;
                 s.DesignerMarkers.Add((area, marker, marker.position, marker.rotation, area.transformChanged));
-                marker.SetPositionAndRotation(spawn, facing);
+                // Moved, not turned: a design turned away from the carrier's own heading mirrored parts wrongly
+                // (a player's test on Demo City, 2026-11-29); stock designer spots aren't turned.
+                marker.position = spawn;
                 area.transformChanged = true;
             }
             foreach (var spawnEvent in root.GetComponentsInChildren<StageVehicleSpawnEvent>(true))

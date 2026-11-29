@@ -25,7 +25,8 @@ public sealed partial class BattleEditor
         if (designToEdit is not { } edit || !Menu.HasCurrentCustomBattleButton || Menu.Busy) return;
         designToEdit = null;
         var battle = edit.Battle;
-        bool opened = NativeDesigner.BeginEdit(battle.Map, edit.Path, saved =>
+        var spot = battle.Units.FirstOrDefault(u => u.Id == edit.Unit) is { } placed ? Files.Vector(placed.Position) : (UnityEngine.Vector3?)null;
+        bool opened = NativeDesigner.BeginEdit(battle.Map, edit.Path, spot, saved =>
         {
             if (!string.IsNullOrEmpty(saved) && battle.Units.FirstOrDefault(u => u.Id == edit.Unit) is { } unit)
             {

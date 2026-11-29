@@ -24,6 +24,7 @@ internal static class NativeDesigner
         public string Path = "", Status = "Opening the vehicle designer...";
         public Func<NativeTask?> OpenDesigner = null!;
         public string Scene = "";
+        public Vector3? DesignAt; // where the design stands on the map (Edit design: its tank's spot)
         public Action<string?> Resume = null!;
         public Stage Stage;
         public float Since, SavingSince, NextSceneCheck;
@@ -88,9 +89,10 @@ internal static class NativeDesigner
         return true;
     }
 
-    /// The editor's Edit design: `path` opened in the full designer on the battle's `map`. The game's own Save dialog
-    /// keeps it (under any name); `resume` gets the saved file's path, or null when returned without saving.
-    internal static bool BeginEdit(string map, string path, Action<string?> resume)
+    /// The editor's Edit design: `path` opened in the full designer on the battle's `map`, where the tank stands (`at`).
+    /// The game's own Save dialog keeps it (under any name); `resume` gets the saved file's path, or null when returned
+    /// without saving.
+    internal static bool BeginEdit(string map, string path, Vector3? at, Action<string?> resume)
     {
         if (visit != null) return false;
         var scenes = ISceneManager.Instance ?? UnityEngine.Object.FindObjectOfType<Sprocket.MainMenu>()?.context?.SceneManager;
@@ -100,7 +102,7 @@ internal static class NativeDesigner
         { Trace.Write($"designer: map '{map}' can't open: {ex.Message}"); MainMenu.Tell(ex.Message); return false; }
         string loadName = MapBridge.Call("CustomMapLoadName", map) ?? scene;
         var next = new Visit { Path = path, Scene = scene, OpenDesigner = SandboxOn(scenes!, loadName), OnBattleMap = true, Resume = resume,
-            Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
+            DesignAt = at, Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
         MatchFaction(next);
         visit = next;
         Trace.Write($"designer: editing {path} on map='{map}', scene='{scene}'");
@@ -208,6 +210,14 @@ internal static class NativeDesigner
                         v.TechnologyLimitChanged = true;
                     }
                     if (v.ReturnQueued) { v.Stage = Stage.Editing; RequestReturn(v); return; }
+                    // Designed where the tank stands in the battle: the design spot moved there, not turned (a turned
+                    // design spot mirrored parts wrongly).
+                    if (v.DesignAt is { } spot && core.designArea is { } area && area.designTransformMarker is { } marker)
+                    {
+                        marker.position = spot + Vector3.up * 0.5f;
+                        area.transformChanged = true;
+                        Trace.Write($"designer: the design stands where its tank does, {spot}");
+                    }
                     var blueprint = new VehicleBlueprintSerializer().LoadFromPath(v.Path);
                     v.ExpectedName = blueprint.Header.Name;
                     v.Loading = core.Load(blueprint, Il2CppSystem.Threading.CancellationToken.None);
