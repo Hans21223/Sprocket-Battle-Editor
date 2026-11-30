@@ -1,6 +1,11 @@
-Sprocket Battle Editor 0.18.2 + Map Framework 1.1.1 - for Sprocket 0.2.55.5 and 0.2.56 (Beta)
+Sprocket Battle Editor 0.19.0 + Map Framework 1.1.2 - for Sprocket 0.2.55.5 to 0.2.57 (Beta)
 https://github.com/Hans21223/Sprocket-Battle-Editor
 
+0.19.0: every screen rebuilt in the base game's look (menu laid out like Scenarios, a Hierarchy in the editor).
+Replays show the battle's own tanks: every part, decal and paint layer, turrets turning and guns firing.
+Edit design opens the selected tank in the game's vehicle designer; fog works on custom maps.
+Menu > Import a map opens the folder the Map Framework reads maps from.
+Map Framework 1.1.2: the designer on custom maps is no longer turned; Edit design opens where the tank stands.
 0.18.2: Time of day in the Tanks panel and saved battle menu: Map default, Dawn, Morning, Noon, Afternoon,
 Sunset, Night. Save keeps it for play, sharing and replays. Map default restores authored lighting.
 Quick battle and Gauntlet setup offer the same choices. Gauntlet keeps its choice between rounds and on resume.

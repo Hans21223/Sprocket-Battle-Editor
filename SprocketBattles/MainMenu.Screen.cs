@@ -31,7 +31,8 @@ internal static partial class MainMenu
         Ui.BackButton(new Rect(40, 24, 62, 30), () => { if (importOpen) importOpen = false; else if (choosingMap) choosingMap = false; else Close(); },
             "Back (Esc)");
         Ui.Title(new Rect(40, 64, 440, 56), menuTab switch { MenuTab.Quick => "Quick battle", MenuTab.Gauntlet => "Gauntlet", MenuTab.Career => "Career", _ => choosingMap ? "New battle" : "Battle Editor" });
-        Ui.Tabs(new Rect(520, 70, 620, 44), new[] { "Battles", "Quick battle", "Gauntlet", "Career" }, (int)menuTab, i =>
+        // shortcut: Career is held back from 0.19.0 (unfinished); put "Career" back in the tabs (width 620) when it ships.
+        Ui.Tabs(new Rect(520, 70, 465, 44), new[] { "Battles", "Quick battle", "Gauntlet" }, (int)menuTab, i =>
         {
             menuTab = (MenuTab)i; choosingMap = false; importOpen = false; deleteArmed = false; Ui.CancelTyping();
         });

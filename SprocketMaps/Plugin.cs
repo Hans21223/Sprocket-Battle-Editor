@@ -11,7 +11,7 @@ namespace SprocketMaps;
 [BepInPlugin("local.sprocket.maps", "Map Framework", Version)]
 public sealed class Plugin : BasePlugin
 {
-    const string Version = "1.1.1";
+    const string Version = "1.1.2";
 
     internal static ManualLogSource ModLog = null!;
     internal static bool DestructibleTreesOff; // the tree effect guard could not be installed

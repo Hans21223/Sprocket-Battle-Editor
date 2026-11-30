@@ -1,7 +1,9 @@
-# Battle Editor 0.19.0 (not released yet)
+# Battle Editor 0.19.0 + Map Framework 1.1.2 (Beta)
+
+Battle Editor 0.19.0:
 
 - New look for every screen: one UI kit with real colours, the game's font, text boxes, dropdowns, scrolling lists
-  and tooltips. The editor, command view, menu, Career and the designer bars all use it (the game strips IMGUI's
+  and tooltips. The editor, command view, menu and the designer bars all use it (the game strips IMGUI's
   colours and images, so screens were plain grey boxes).
 - Editor: a top bar (name, tabs, Open, Save, Play), Add tanks (team, design search, faction and era dropdowns,
   mode, time of day, fog) and the selected tank's panel. No Leave button: it closed the editor for good; F9 leaves
@@ -13,19 +15,16 @@
   dropdowns. Cinematic: a real timeline, cameras with Follows / Looks at dropdowns, tank keys with aim and drive
   dropdowns (the tab showed only an empty strip: its timeline used IMGUI calls that throw outside OnGUI).
 - Command view: a top bar, Orders panel and force control on the kit.
-- Menu: tabs for Battles, Quick battle, Gauntlet and Career; the picked battle with its map, settings and actions.
+- Menu: tabs for Battles, Quick battle and Gauntlet; the picked battle with its map, settings and actions.
 - Replays record each tank part's pose and show the battle's own tanks, spawned again from their designs: every
   part, decal and paint layer as the game draws them. Copied models were capped (big battles lost parts and paint)
   and decals were never copied. Older recordings still play their copied models.
 - Replays: turrets, guns, suspension and wheels move as recorded (wheels turn as far as the tank rolled), gun
   flashes and engine smoke play, and "Back to the battle" reopens the battle you came from.
-- Career mode (work in progress since 0.18.2): a design company in its country's war, with research, contracts
-  and a world map.
 - The look follows the base game's screens: black see-through panels with square corners, orange small-caps
   captions, corner brackets on what's picked, and <value> steppers on hatched bars (a click on the value lists them all).
 - The menu is laid out as the game's Scenarios screen: the battle's map behind, a large title and plain list on the
   left, what it is (objectives ticked, fail conditions crossed) along the bottom, settings and Play on the right.
-- Career no longer jumps straight in: its tab shows the new career's setup, or the career in progress to continue.
 - A Hierarchy at the top of the editor's right column, as Unity's: tanks by team, the mission's zones, mines and
   obstacles, the cameras. Click picks (again: flies there), the eye hides a marker in the editor, the lock lets
   map clicks go past it.
@@ -35,8 +34,18 @@
 - Fix: the menu's battle details stayed empty after a battle: a map picture unloaded with the scene was read again.
 - Fix: Edit design and leaving a battle for the main menu found no scene controller on a custom map
   ("The game's scene controller isn't ready"): it's now found through the game's scene manager.
-- In-game checks still to do: the version 4 replay posing, Edit design's round trip, typed text from the game's
-  text event, and the Career screen.
+- Edit design opens the design where its tank stands on a custom map (with Map Framework 1.1.2).
+- Menu: Import a map opens the folder the Map Framework reads maps from (`BepInEx\plugins\SprocketMaps\CustomMaps`)
+  and says which files go there. A map imported after the menu first opened shows without a restart.
+- Not tried in the game yet: Edit design's round trip and typed text from the game's text event.
+
+Map Framework 1.1.2:
+
+- On custom maps the vehicle designer's spot is moved to the map's starting point but no longer turned: a turned
+  spot could make mirrored parts look wrong in the designer.
+- Places the designer at the tank's spot when the Battle Editor's Edit design opens a custom map.
+- Making Sprocket Maps guide (`docs/Making-Custom-Maps.html`, now also as a PDF): a Unity Terrain needs its own
+  enabled Terrain Collider, and its Terrain Data has to be in the package.
 
 # Battle Editor 0.18.2 + Map Framework 1.1.1 (Beta)
 

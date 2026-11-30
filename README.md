@@ -5,11 +5,16 @@ any of your designs (or the game's own tanks and AT guns) for either team, give 
 with zones, mines, obstacles, rules and artillery, and film it with a keyframed, multi-camera cinematic. In any custom
 battle you can also command every tank on the field, or take over one tank's driving, turret and gun.
 
-For **Sprocket 0.2.55.5 and 0.2.56** with the [Sprocket Mod Loader](https://github.com/Hans21223/Sprocket-Mod-Loader)
+For **Sprocket 0.2.55.5 to 0.2.57 (stable and experimental)** with the [Sprocket Mod Loader](https://github.com/Hans21223/Sprocket-Mod-Loader)
 (BepInEx 6 IL2CPP).
 
-Both plugins compile against both game versions' interop, so every Harmony patch target and game member they use
+Both plugins compile against 0.2.55.5's and 0.2.57's interop, so every Harmony patch target and game member they use
 exists in each, and the offline regression suites pass.
+
+**0.19.0 includes Battle Editor 0.19.0 and Map Framework 1.1.2.** Every screen is rebuilt in the base game's look
+(the menu is laid out like its Scenarios screen, and the editor has a Hierarchy of tanks, zones and cameras). Replays
+show the battle's own tanks with every part, decal and paint layer, turrets turning and guns firing. Edit design opens
+the selected tank in the game's vehicle designer, and fog works on custom maps. See [CHANGELOG.md](CHANGELOG.md).
 
 **0.18.2 includes Battle Editor 0.18.2 and Map Framework 1.1.1.** Map Framework 1.1 builds OBJ and Garry's Mod maps
 without Unity, gives Garry's Mod maps (`.gma`, `.bsp`) their own sun, sky, fog and lamps, and keeps a map's own lighting, water and breakable scenery. Map Framework makes Ambush,
@@ -301,6 +306,7 @@ partly:
 - Map Framework 1.1.0: maps the game builds without Unity, and their check in the main menu (the conversion and the
   OBJ reading were checked offline on real Garry's Mod maps); Garry's Mod maps' sun, sky, fog and lamps (the sky's
   six images were checked to join up offline; its orientation in Unity and the brightness levels were not).
+- 0.19.0: Edit design's round trip back to the battle, and typed text from the game's text event.
 
 ## Building
 
