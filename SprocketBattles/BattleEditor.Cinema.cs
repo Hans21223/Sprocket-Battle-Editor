@@ -165,6 +165,7 @@ public sealed partial class BattleEditor
     {
         if (C.Cameras.All(c => c.Keys.Count == 0)) { Say("Add camera keys first."); return; }
         previewing = true; previewAt = scrub < C.Length ? scrub : 0; previewFrame = Time.frameCount;
+        FogsOn(); // the battle's fog, as it will play (TickBattleLighting applies it while previewing)
         StartReplayAudio(previewAt);
         foreach (var o in marks) if (o != null) o.SetActive(false);
     }
@@ -184,250 +185,222 @@ public sealed partial class BattleEditor
     void StopPreview()
     {
         previewing = false;
+        if (editing) FogsOff();
         StopReplayAudio();
         scrub = Math.Min(previewAt, C.Length);
         Rebuild();
         Say("Preview stopped. Continue editing cameras or the timeline.");
     }
 
+    // ---------- the panels ----------
+
+    static readonly float[] Speeds = { 0.25f, 0.5f, 1 };
+    static readonly string[] SpeedNames = { "0.25x", "0.5x", "1x" };
+
     void PreviewPanel()
     {
-        GUI.Box(new Rect(16, Screen.height - 46, 470, 30), $"Preview {previewAt:0.0} / {C.Length:0.0} s   ({Plugin.EditorKey}, Esc or click stops)");
+        var strip = new Rect((Ui.W - 520) / 2f, Ui.H - 58, 520, 40);
+        Ui.Panel(strip);
+        var r = strip.Inset(10, 5);
+        Ui.Button(r.TakeRight(90), "Stop", StopPreview, tip: $"{Plugin.EditorKey} or Esc stops too");
+        Ui.Label(r, $"Preview  {previewAt:0.0} / {C.Length:0.0} s", Ui.Body, Ui.Ink);
     }
-
-    // ---------- the panels ----------
 
     void CinemaPanels()
     {
-        var c = C;
-        // Keep the timeline usable even if an optional preview/detail panel fails to render.
-        Timeline();
-        var box = Panel(new Rect(16, 56, 480, 17 * Row + 2 * Pad));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        GUI.Label(Line(0, w), c.Replay != null
-            ? $"Replay: {c.Cameras.Count} cameras, {c.Cuts.Count} cuts, {c.Length:0.0} s"
-            : $"Battle cinematic: {c.Cameras.Count} cameras, {c.Cuts.Count} cuts, {c.Length:0.0} s");
-        y += Row;
-        float replayHalf = (w - 4) / 2;
-        if (c.Replay == null)
-        {
-            Button(Line(0, replayHalf), "Record battle", RecordReplay);
-            Button(Line(replayHalf + 4, replayHalf), "Replays — Edit", ListReplays);
-        }
-        else
-        {
-            Button(Line(0, replayHalf), "Open recording", ListReplays);
-            Button(Line(replayHalf + 4, replayHalf), "Load saved replay edits", LoadSaved);
-        }
-        y += Row;
-        float q = (w - 4 * 4) / 5;
-        Button(Line(0, q), "-1 s", () => { scrub = Math.Max(0, scrub - 1); ScrubCameraView(scrub); });
-        Button(Line(q + 4, q), "-0.1 s", () => { scrub = Math.Max(0, scrub - 0.1f); ScrubCameraView(scrub); });
-        Button(Line(2 * (q + 4), q), "+0.1 s", () => { scrub += 0.1f; ScrubCameraView(scrub); });
-        Button(Line(3 * (q + 4), q), "+1 s", () => { scrub += 1; ScrubCameraView(scrub); });
-        Button(Line(4 * (q + 4), q), "Preview", StartPreview);
-        y += Row + 4;
+        float top = Ui.H - 12;
+        Guard.Run("timeline", () => top = Timeline());
+        CinemaPanel(new Rect(12, Bar + 12, Side, Math.Max(200, top - Bar - 24)));
+        if (C.Replay != null) { Guard.Run("camera view panel", CameraPovPanel); Guard.Run("replay details panel", ReplayInfoPanel); }
+        else if (selected != null) Guard.Run("tank keys panel", TankKeysPanel);
+        else Guard.Run("camera view panel", CameraPovPanel);
+    }
 
-        // Cameras (their keys are on the timeline below).
-        GUI.Label(Line(0, w - 210), "Cameras (click to pick):");
-        Button(Line(w - 205, 100), "+ New", AddCinemaCamera);
-        Button(Line(w - 100, 100), "Delete", () =>
+    /// The left panel: preview and recording, the cameras, the picked camera, and how the cinematic plays.
+    void CinemaPanel(Rect area)
+    {
+        var c = C;
+        bool replay = c.Replay != null;
+        var box = Ui.Panel(area);
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Label(head, replay ? "Replay" : "Cinematic", Ui.Heading, bold: true);
+        Ui.Label(head, $"{c.Cameras.Count} cameras · {c.Length:0.0} s", Ui.Small, Ui.Dim, Ui.Right);
+        var main = r.TakeTop(Ui.Row).Columns(2);
+        Ui.Button(main[0], replay ? "Play replay" : "Preview", StartPreview, Ui.Look.Primary, enabled: c.Cameras.Any(k => k.Keys.Count > 0),
+            tip: c.Cameras.Any(k => k.Keys.Count > 0) ? "Watch it through the cuts from the playhead (Enter)" : "Add a camera key first");
+        if (replay) Ui.Button(main[1], "Save edits", Save, tip: "Your cameras and cuts, saved apart from the recording");
+        else Ui.Button(main[1], "Record battle", RecordReplay, tip: "Play the battle and record it as a replay you can film afterwards");
+        if (replay)
         {
-            if (Cam is not { } gone) return;
-            c.Cameras.Remove(gone);
-            c.Cuts.RemoveAll(k => k.Camera == cam);
-            foreach (var k in c.Cuts) if (k.Camera > cam) k.Camera--;
-            cam = Math.Max(0, cam - 1); camKey = -1; Rebuild();
-        });
-        y += Row;
-        for (int i = 0; i < Math.Min(c.Cameras.Count, 4); i++)
-        {
-            int pick = i;
-            var t = c.Cameras[i];
-            Toggle(Line(0, w), i == cam, $" {t.Name}: {t.Keys.Count} keys{(t.Follow != null ? $", follows {t.Follow}" : "")}{(t.LookAt != null ? $", looks at {t.LookAt}" : "")}", () => { cam = pick; camKey = -1; Rebuild(); });
-            y += Row;
+            var more = r.TakeTop(Ui.Row).Columns(2);
+            Ui.Button(more[0], "Recordings", ListReplays, tip: "Open another recorded replay");
+            Ui.Button(more[1], "Saved edits", LoadSaved, tip: "Open replay edits saved on this map");
+            var back = ReplayBack;
+            Ui.Button(r.TakeTop(Ui.Row), back != null ? "Back to the battle" : "Main menu", BackToBattle,
+                tip: back != null ? $"Back to editing {back.Name} ({Plugin.EditorKey})" : "Its battle isn't saved: leave for the main menu");
         }
-        if (c.Cameras.Count > 4) { GUI.Label(Line(0, w), $"(and {c.Cameras.Count - 4} more on the timeline)"); y += Row; }
+        else Ui.Button(r.TakeTop(Ui.Row), "Recorded replays", ListReplays, Ui.Look.Quiet, tip: "Open a recording to film it with your cameras");
+        r.TakeTop(2);
+
+        // The cameras.
+        var cameras = r.TakeTop(28);
+        Ui.Button(cameras.TakeRight(84, 0).Inset(0, 2), "+ Camera", AddCinemaCamera, Ui.Look.Quiet, tip: "A new camera, keyed where the view is now");
+        if (Ui.Section(cameras, "cinema cameras", "Cameras"))
+        {
+            int rows = Math.Clamp(c.Cameras.Count, 1, 4);
+            var list = r.TakeTop(rows * 28);
+            if (c.Cameras.Count == 0) Ui.Label(list, "None yet: fly the view to a shot, then + Camera.", Ui.Small, Ui.Dim, wrap: true);
+            else Ui.List(list, "cinema camera list", c.Cameras.Count, 28, (i, row) =>
+            {
+                int pick = i;
+                var t = c.Cameras[i];
+                Ui.Item(row, t.Name, $"{t.Keys.Count} keys" + (t.Follow != null ? $" · on {t.Follow}" : ""), i == cam,
+                    () => { cam = pick; camKey = -1; selected = null; Rebuild(); });
+            });
+        }
 
         // The picked camera.
-        if (Cam is { } track)
+        if (Cam is { } track && Ui.Section(r.TakeTop(28), "cinema camera", track.Name, note: camKey >= 0 && camKey < track.Keys.Count ? $"key at {track.Keys[camKey].Time:0.0} s" : null))
         {
-            float h = (w - 4) / 2;
-            Button(Line(0, h), $"Key {track.Name} here at {scrub:0.0} s", AddCamKey);
-            string? NextUnit(string? now)
+            Ui.TextBox(r.TakeTop(Ui.Row), "camera name", track.Name, v => track.Name = string.IsNullOrWhiteSpace(v) ? track.Name : v, "Camera name");
+            var keyRow = r.TakeTop(Ui.Row).Columns(2);
+            Ui.Button(keyRow[0], $"Key at {scrub:0.0} s", AddCamKey, tip: "Key this camera where the view is now, at the playhead");
+            Ui.Button(keyRow[1], "Cut to it here", AddCut, tip: $"From {scrub:0.0} s the film shows this camera");
+            var units = new List<string> { "No tank" }.Concat(file.Units.Select(u => u.Id)).ToList();
+            var follow = r.TakeTop(Ui.Row);
+            Ui.Label(follow.TakeLeft(80), "Follows", Ui.Body, Ui.Dim);
+            Ui.Dropdown(follow, "camera follows", track.Follow ?? "No tank", units, track.Follow == null ? 0 : units.IndexOf(track.Follow), i =>
             {
-                var ids = file.Units.Select(u => u.Id).ToList();
-                int at = now == null ? -1 : ids.IndexOf(now);
-                return at + 1 < ids.Count ? ids[at + 1] : null;
-            }
-            Button(Line(h + 4, h), track.Follow == null ? "Follows: no tank" : $"Follows: {track.Follow}", () =>
-            {
-                string? was = track.Follow, next = NextUnit(track.Follow);
-                Cinema.Refollow(track, next, EditingAnchor); // Each key stays where it was seen at its own replay time.
+                string? was = track.Follow, next = i == 0 ? null : units[i];
+                Cinema.Refollow(track, next, EditingAnchor); // Each key stays where it was seen at its own time.
                 if (next != null && (track.LookAt == null || track.LookAt == was)) track.LookAt = next;
                 if (next == null && track.LookAt == was) track.LookAt = null;
-                Say(next == null ? $"{track.Name} stays where its keys put it." : $"{track.Name} follows {next} and looks at {track.LookAt ?? "where its keys point"}. Its keys move with {next}.");
                 Rebuild();
-            });
-            y += Row;
-            Button(Line(0, w), track.LookAt == null ? "Looks: where its keys point   (click: at a tank)" : $"Looks at: {track.LookAt}   (click: next)", () =>
+            }, "A following camera's keys move with the tank");
+            var looks = new List<string> { "Where its keys point" }.Concat(file.Units.Select(u => u.Id)).ToList();
+            var look = r.TakeTop(Ui.Row);
+            Ui.Label(look.TakeLeft(80), "Looks at", Ui.Body, Ui.Dim);
+            Ui.Dropdown(look, "camera looks", track.LookAt ?? looks[0], looks, track.LookAt == null ? 0 : looks.IndexOf(track.LookAt), i =>
+            { track.LookAt = i == 0 ? null : looks[i]; ScrubCameraView(scrub); Rebuild(); }, "Always point at a tank, or as the keys point");
+            Ui.Slider(r.TakeTop(Ui.Row), CameraFovValue, 10, 110, $"Field of view  {CameraFovValue:0}°",
+                v => { if (EnsureCameraKey() is { } key) key.Fov = MathF.Round(v); }, "Zoom of the key at the playhead");
+            var height = r.TakeTop(Ui.Row);
+            Ui.Label(height.TakeLeft(80), "Height", Ui.Body, Ui.Dim);
+            Ui.Button(height.TakeRight(100), "Use view", CameraUseView, tip: "Put the key where the editor's view is now");
+            Ui.Stepper(height, "1 m", () => CameraHeight(-1), () => CameraHeight(1), "Raise or lower the key (Shift-drag it on the map too)");
+            var turn = r.TakeTop(Ui.Row).Columns(3, 4);
+            Ui.Stepper(turn[0], "Yaw", () => CameraRotate(-5, 0, 0), () => CameraRotate(5, 0, 0), "Turn the key 5° (Ctrl-drag it on the map too)");
+            Ui.Stepper(turn[1], "Pitch", () => CameraRotate(0, -5, 0), () => CameraRotate(0, 5, 0), "Tilt the key 5°");
+            Ui.Stepper(turn[2], "Roll", () => CameraRotate(0, 0, -5), () => CameraRotate(0, 0, 5), "Roll the key 5°");
+            var last = r.TakeTop(Ui.Row);
+            Ui.Button(last.TakeRight(110), "Delete camera", () =>
             {
-                track.LookAt = NextUnit(track.LookAt);
-                Say(track.LookAt == null ? $"{track.Name} points where its keys point." : $"{track.Name} always points at {track.LookAt}.");
-                ScrubCameraView(scrub);
-                Rebuild();
-            });
-            y += Row;
-            Button(Line(0, q), "FOV -5", () => CameraFov(-5));
-            Button(Line(q + 4, q), "FOV +5", () => CameraFov(5));
-            GUI.Label(Line(2 * (q + 4), q), $" {CameraFovValue:0}°");
-            Button(Line(3 * (q + 4), 2 * q + 4), $"Cut to it at {scrub:0.0} s", AddCut);
-            y += Row;
-            float quarter = (w - 12) / 4;
-            Button(Line(0, quarter), "Height -1 m", () => CameraHeight(-1));
-            Button(Line(quarter + 4, quarter), "Height +1 m", () => CameraHeight(1));
-            Button(Line(2 * (quarter + 4), quarter), "Use view", CameraUseView);
-            Toggle(Line(3 * (quarter + 4), quarter), cameraPovEnabled, " Camera view", () => cameraPovEnabled = !cameraPovEnabled);
-            y += Row;
-            float sixth = (w - 20) / 6;
-            Button(Line(0, sixth), "Yaw -5°", () => CameraRotate(-5, 0, 0));
-            Button(Line(sixth + 4, sixth), "Yaw +5°", () => CameraRotate(5, 0, 0));
-            Button(Line(2 * (sixth + 4), sixth), "Pitch -5°", () => CameraRotate(0, -5, 0));
-            Button(Line(3 * (sixth + 4), sixth), "Pitch +5°", () => CameraRotate(0, 5, 0));
-            Button(Line(4 * (sixth + 4), sixth), "Roll -5°", () => CameraRotate(0, 0, -5));
-            Button(Line(5 * (sixth + 4), sixth), "Roll +5°", () => CameraRotate(0, 0, 5));
-            y += Row;
-            GUI.Label(Line(0, w), "Drag: move. Shift-drag: height. Ctrl-drag: rotate.");
-            y += Row;
+                C.Cameras.Remove(track);
+                C.Cuts.RemoveAll(k => k.Camera == cam);
+                foreach (var k in C.Cuts) if (k.Camera > cam) k.Camera--;
+                cam = Math.Max(0, cam - 1); camKey = -1; Rebuild();
+            }, Ui.Look.Danger);
+            Ui.Check(last, cameraPovEnabled, "Camera view", () => cameraPovEnabled = !cameraPovEnabled, "Show what this camera sees in a small window");
+            Ui.Label(r.TakeTop(20), "On the map: drag a camera to move it, Shift-drag for height, Ctrl-drag to turn", Ui.Small, Ui.Dim);
         }
 
-        y = box.y + box.height - Pad - 2 * Row;
-        float half = (w - 4) / 2;
-        if (c.Replay == null)
+        // How it plays.
+        if (Ui.Section(r.TakeTop(28), "cinema playback", "Playback"))
         {
-            Toggle(Line(0, half), c.PlayOnStart, " Plays when the battle starts", () => c.PlayOnStart = !c.PlayOnStart);
-            Button(Line(half + 4, half), $"Battle speed: {c.Speed:0.##}x", () => c.Speed = c.Speed >= 1 ? 0.25f : c.Speed * 2);
-            y += Row;
-            FileButtons(Line, w);
+            if (!replay) Ui.Check(r.TakeTop(28), c.PlayOnStart, "Plays when the battle starts", () => c.PlayOnStart = !c.PlayOnStart,
+                "Off: the battle plays without it");
+            var speed = r.TakeTop(Ui.Row);
+            Ui.Label(speed.TakeLeft(120), replay ? "Replay speed" : "Battle speed", Ui.Body, Ui.Dim);
+            int now = Math.Max(0, Array.FindIndex(Speeds, s => Math.Abs(s - c.Speed) < 0.01f));
+            Ui.Dropdown(speed, "cinema speed", SpeedNames[now], SpeedNames, now, i => c.Speed = Speeds[i], "Slow motion for the whole film");
+            if (!replay) Ui.Label(r.TakeTop(40), "Tanks: click one on the map to key its aim, drive and fire.", Ui.Small, Ui.Dim, wrap: true);
         }
-        else
-        {
-            Button(Line(0, half), "Top view", ToTopView);
-            Button(Line(half + 4, half), $"Replay speed: {c.Speed:0.##}x", () => c.Speed = c.Speed >= 1 ? 0.25f : c.Speed * 2);
-            y += Row;
-            float third = (w - 8) / 3;
-            Button(Line(0, third), "Save replay edits", Save);
-            Button(Line(third + 4, third), "Play replay", StartPreview);
-            Button(Line(2 * (third + 4), third), CanReturnFromReplay ? "Back to battle" : "Main menu",
-                () => { if (CanReturnFromReplay) BackFromReplay(); else ReturnToMainMenu(); });
-        }
-        Guard.Run("camera view panel", CameraPovPanel);
-        if (c.Replay != null) Guard.Run("replay details panel", ReplayInfoPanel);
-        else Guard.Run("tank keys panel", TankKeysPanel);
     }
 
     /// The picked tank's keys: its turret and gun pose, drive and shots at times.
     void TankKeysPanel()
     {
-        var unit = selected;
-        var box = Panel(new Rect(Screen.width - 16 - 400, CameraDetailsY, 400, (unit == null ? 3 : 14) * Row + 2 * Pad));
-        float x = box.x + Pad, w = box.width - 2 * Pad, y = box.y + Pad;
-        Rect Line(float left, float width) => new(x + left, y, width, Row - 3);
-        if (unit == null)
-        {
-            GUI.Label(Line(0, w), "Tank keys: click a tank on the map to pose it,");
-            y += Row;
-            GUI.Label(Line(0, w), "drive it and fire it at times (force control).");
-            return;
-        }
+        var unit = selected!;
         var track = C.Tanks.FirstOrDefault(t => t.Unit == unit.Id);
-        GUI.Label(Line(0, w), $"Tank {unit.Id} keys: {track?.Keys.Count ?? 0}");
-        y += Row;
-        Button(Line(0, w), $"Add key at {scrub:0.0} s", () => AddTankKey(unit));
-        y += Row;
-        if (track == null || track.Keys.Count == 0) { GUI.Label(Line(0, w), "No keys: its AI does as it likes."); return; }
-        GUI.Label(Line(0, w), string.Join("  ", track.Keys.Select((k, i) => (i == tankKey ? "[" : "") + $"{k.Time:0.0}{(k.Fire ? "!" : "")}" + (i == tankKey ? "]" : ""))));
-        y += Row;
-        float q = (w - 3 * 4) / 4;
-        Button(Line(0, q), "< key", () => tankKey = Math.Max(0, tankKey - 1));
-        Button(Line(q + 4, q), "key >", () => tankKey = Math.Min(track.Keys.Count - 1, tankKey + 1));
-        if (tankKey < 0 || tankKey >= track.Keys.Count) { y += Row; GUI.Label(Line(0, w), "Pick a key (< key >) to change it."); return; }
-        var key = track.Keys[tankKey];
-        Button(Line(2 * (q + 4), q), "Time here", () => { key.Time = scrub; track.Keys.Sort((a, b) => a.Time.CompareTo(b.Time)); tankKey = track.Keys.IndexOf(key); });
-        Button(Line(3 * (q + 4), q), "Delete", () => { track.Keys.Remove(key); tankKey = -1; Rebuild(); });
-        y += Row + 4;
-        // Aim: none (its AI), angles, a point, a tank, or a tank to shoot at. Click to change.
-        string aimMode = key.ShootAt != null ? "shoot" : key.AimUnit != null ? "tank" : key.AimPoint != null ? "point" : key.Aims ? "angles" : "none";
-        string AimText(string m) => m switch
+        var key = PickedTankKey();
+        string aimMode = key == null ? "none" : key.ShootAt != null ? "shoot" : key.AimUnit != null ? "tank" : key.AimPoint != null ? "point" : key.Aims ? "angles" : "none";
+        string driveMode = key == null ? "none" : key.DriveTo != null ? "to" : key.Drives ? "manual" : "none";
+        const float line = Ui.Row + Ui.Gap; // every row below takes its height and a gap
+        float height = 2 * Ui.Pad + 32 + 2 * line + (key == null ? 46 : 3 * line
+            + (aimMode == "angles" ? 2 * line : aimMode is "point" or "tank" or "shoot" ? line : 0) + (aimMode != "none" ? 32 : 0)
+            + (driveMode == "manual" ? 2 * line : driveMode == "to" ? line + 32 : 0) + 34);
+        var box = Ui.Panel(new Rect(Ui.W - 12 - Inspector, rightTop, Inspector, height));
+        var r = box.Inset(Ui.Pad);
+        var head = r.TakeTop(26);
+        Ui.Close(head.TakeRight(26, 0), () => { selected = null; tankKey = -1; Rebuild(); }, "Done with this tank");
+        Ui.Label(head, $"{unit.Id} keys · {track?.Keys.Count ?? 0}", Ui.Heading, bold: true);
+        Ui.Button(r.TakeTop(Ui.Row), $"Add key at {scrub:0.0} s", () => AddTankKey(unit), Ui.Look.Primary,
+            tip: "A key carries on from the one before until you change it");
+        int count = track?.Keys.Count ?? 0;
+        Ui.Stepper(r.TakeTop(Ui.Row), count == 0 ? "No keys: its AI does as it likes" : tankKey < 0 ? $"{count} keys: pick one" : $"Key {tankKey + 1} of {count} · {key!.Time:0.0} s",
+            count == 0 ? null : () => { tankKey = Math.Max(0, tankKey - 1); Rebuild(); },
+            count == 0 ? null : () => { tankKey = Math.Min(count - 1, tankKey + 1); Rebuild(); }, "Or click a key on the timeline");
+        if (key == null || track == null) { Ui.Label(r.TakeTop(40), "Keys pose its turret and gun, drive it and fire it at their times.", Ui.Small, Ui.Dim, wrap: true); return; }
+        var edit = r.TakeTop(Ui.Row).Columns(2);
+        Ui.Button(edit[0], "Move to playhead", () => { key.Time = scrub; track.Keys.Sort((a, b) => a.Time.CompareTo(b.Time)); tankKey = track.Keys.IndexOf(key); Rebuild(); });
+        Ui.Button(edit[1], "Delete key", () => { track.Keys.Remove(key); tankKey = -1; Rebuild(); }, Ui.Look.Danger);
+        // Aim: its AI's, angles, a point, a tank, or a tank to shoot at.
+        string[] aims = { "Its AI's", "Turret and gun angles", "A point", "A tank", "Shoot at a tank" };
+        string[] aimKeys = { "none", "angles", "point", "tank", "shoot" };
+        var aim = r.TakeTop(Ui.Row);
+        Ui.Label(aim.TakeLeft(64), "Aim", Ui.Body, Ui.Dim);
+        Ui.Dropdown(aim, "tank key aim", aims[Array.IndexOf(aimKeys, aimMode)], aims, Array.IndexOf(aimKeys, aimMode), i =>
         {
-            "angles" => "Aim: turret and gun angles", "point" => "Aim at: a point", "tank" => "Aim at: a tank",
-            "shoot" => "Shoot at: a tank", _ => "Aim: its AI's",
-        };
-        Button(Line(0, w), AimText(aimMode) + "   (click: next)", () =>
-        {
-            var next = aimMode switch { "none" => "angles", "angles" => "point", "point" => "tank", "tank" => "shoot", _ => "none" };
             key.ClearAim();
-            switch (next)
+            switch (aimKeys[i])
             {
                 case "angles": key.Turret = 0; key.Gun = 0; break;
                 case "point": key.AimPoint = Files.Array(Files.Vector(unit.Position) + Quaternion.Euler(0, unit.Yaw, 0) * Vector3.forward * 50); break;
-                case "tank": case "shoot": key.AimUnit = next == "tank" ? Enemy(unit) : null; key.ShootAt = next == "shoot" ? Enemy(unit) : null; break;
+                case "tank": key.AimUnit = Enemy(unit); break;
+                case "shoot": key.ShootAt = Enemy(unit); break;
             }
             Rebuild();
         });
-        y += Row;
         switch (aimMode)
         {
             case "angles":
-                Slider(Line(0, w), key.Turret ?? 0, -180, 180, $"Turret: {key.Turret ?? 0:0}° from the hull's front", v => key.Turret = MathF.Round(v));
-                y += Row;
-                Slider(Line(0, w), key.Gun ?? 0, -20, 45, $"Gun: {key.Gun ?? 0:0}° up", v => key.Gun = MathF.Round(v));
-                y += Row;
+                Ui.Slider(r.TakeTop(Ui.Row), key.Turret ?? 0, -180, 180, $"Turret  {key.Turret ?? 0:0}° from the front", v => key.Turret = MathF.Round(v));
+                Ui.Slider(r.TakeTop(Ui.Row), key.Gun ?? 0, -20, 45, $"Gun  {key.Gun ?? 0:0}° up", v => key.Gun = MathF.Round(v));
                 break;
             case "point":
-                Button(Line(0, w), keyPick == KeyPick.AimPoint ? "Click the map..." : "Pick the point on the map", () => keyPick = KeyPick.AimPoint);
-                y += Row;
+                Ui.Button(r.TakeTop(Ui.Row), keyPick == KeyPick.AimPoint ? "Click the map..." : "Pick the point on the map", () => keyPick = KeyPick.AimPoint, on: keyPick == KeyPick.AimPoint);
                 break;
             case "tank":
             case "shoot":
-                Button(Line(0, w), keyPick == KeyPick.Tank ? "Click a tank on the map..." : $"Target: {(key.ShootAt ?? key.AimUnit) ?? "none"}   (click, then a tank)", () => keyPick = KeyPick.Tank);
-                y += Row;
+                Ui.Button(r.TakeTop(Ui.Row), keyPick == KeyPick.Tank ? "Click a tank on the map..." : $"Target: {(key.ShootAt ?? key.AimUnit) ?? "none"} · pick another",
+                    () => keyPick = KeyPick.Tank, on: keyPick == KeyPick.Tank);
                 break;
         }
-        if (aimMode != "none")
-        {
-            GUI.Label(Line(0, w), TurretTurn(unit, track, key));
-            y += Row;
-        }
-        // Drive: none (its AI), throttle and steering, or a point its AI drives to.
-        string driveMode = key.DriveTo != null ? "to" : key.Drives ? "manual" : "none";
-        Button(Line(0, w), (driveMode switch { "to" => "Drive to: a point", "manual" => "Drive: throttle and steering", _ => "Drive: its AI's" }) + "   (click: next)", () =>
+        if (aimMode != "none") Ui.Label(r.TakeTop(26), TurretTurn(unit, track, key), Ui.Small, Ui.Dim);
+        // Drive: its AI's, throttle and steering, or a point its AI drives to.
+        string[] drives = { "Its AI's", "Throttle and steering", "To a point" };
+        string[] driveKeys = { "none", "manual", "to" };
+        var drive = r.TakeTop(Ui.Row);
+        Ui.Label(drive.TakeLeft(64), "Drive", Ui.Body, Ui.Dim);
+        Ui.Dropdown(drive, "tank key drive", drives[Array.IndexOf(driveKeys, driveMode)], drives, Array.IndexOf(driveKeys, driveMode), i =>
         {
             key.ClearDrive();
-            switch (driveMode)
-            {
-                case "none": key.Throttle = 0; key.Steer = 0; break;
-                case "manual": key.DriveTo = Files.Array(Files.Vector(unit.Position) + Quaternion.Euler(0, unit.Yaw, 0) * Vector3.forward * 60); break;
-            }
+            if (driveKeys[i] == "manual") { key.Throttle = 0; key.Steer = 0; }
+            if (driveKeys[i] == "to") key.DriveTo = Files.Array(Files.Vector(unit.Position) + Quaternion.Euler(0, unit.Yaw, 0) * Vector3.forward * 60);
             Rebuild();
         });
-        y += Row;
         if (driveMode == "manual")
         {
-            Slider(Line(0, w), key.Throttle ?? 0, -1, 1, $"Throttle: {key.Throttle ?? 0:0.00}", v => key.Throttle = MathF.Round(v * 20) / 20);
-            y += Row;
-            Slider(Line(0, w), key.Steer ?? 0, -1, 1, $"Steering: {key.Steer ?? 0:0.00}", v => key.Steer = MathF.Round(v * 20) / 20);
-            y += Row;
+            Ui.Slider(r.TakeTop(Ui.Row), key.Throttle ?? 0, -1, 1, $"Throttle  {key.Throttle ?? 0:0.00}", v => key.Throttle = MathF.Round(v * 20) / 20);
+            Ui.Slider(r.TakeTop(Ui.Row), key.Steer ?? 0, -1, 1, $"Steering  {key.Steer ?? 0:0.00}", v => key.Steer = MathF.Round(v * 20) / 20);
         }
         else if (driveMode == "to")
         {
-            Button(Line(0, w), keyPick == KeyPick.DrivePoint ? "Click the map..." : "Pick where it drives on the map", () => keyPick = KeyPick.DrivePoint);
-            y += Row;
-            GUI.Label(Line(0, w), Arrival(unit, track, key));
-            y += Row;
+            Ui.Button(r.TakeTop(Ui.Row), keyPick == KeyPick.DrivePoint ? "Click the map..." : "Pick where it drives", () => keyPick = KeyPick.DrivePoint, on: keyPick == KeyPick.DrivePoint);
+            Ui.Label(r.TakeTop(26), Arrival(unit, track, key), Ui.Small, Ui.Dim);
         }
-        Toggle(Line(0, w), key.Fire, " Fire at this key", () => key.Fire = !key.Fire);
+        Ui.Check(r.TakeTop(28), key.Fire, "Fire at this key", () => key.Fire = !key.Fire);
     }
 
     /// How long the turret takes to come round to a key's aim (Travel's turret timing).

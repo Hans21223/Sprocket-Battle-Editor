@@ -104,9 +104,41 @@ public sealed partial class BattleEditor
         else { sound.Data.Keys.Add(key); c.AudioKeys++; }
         sound.Next = at + .1f;
     }
+    /// The game's gun flash effects that showed up since the last look (one it puts away and uses again counts again).
+    static void CaptureFlashes(Capture c, float at)
+    {
+        var now = new HashSet<IntPtr>();
+        foreach (var flash in FindObjectsOfType<Sprocket.Vehicles.Fires.MuzzleFlashEffect>())
+            if (flash != null && now.Add(flash.Pointer) && !c.Flashes.Contains(flash.Pointer)) CaptureFlash(c, flash, at);
+        c.Flashes = now;
+    }
+
+    /// A gun's flash and smoke: kept on the nearest recorded tank with the effect the game picked for that calibre.
+    static void CaptureFlash(Capture c, Sprocket.Vehicles.Fires.MuzzleFlashEffect flash, float at)
+    {
+        var effect = flash.visualEffect ?? flash.GetComponentInChildren<UnityEngine.VFX.VisualEffect>(true);
+        if (c.Data.Effects.Count >= ReplayData.MaxEffects || effect?.visualEffectAsset is not { } asset)
+        {
+            if (c.Data.Effects.Count == 0) Trace.Write($"replay: a gun flash '{flash.name}' has no effect to record");
+            return;
+        }
+        var where = flash.transform;
+        CapturedActor? near = null; float best = 30;
+        foreach (var actor in c.Actors)
+            if (actor.Tank != null && Vector3.Distance(actor.Tank.transform.position, where.position) is var d && d < best) { best = d; near = actor; }
+        if (near == null) return;
+        for (int i = c.Data.Effects.Count - 1; i >= 0 && at - c.Data.Effects[i].Time < 0.05f; i--)
+            if (c.Data.Effects[i].Unit == near.Data.Unit) return;
+        var key = ReplayKey(where, near.Tank.transform, at, true);
+        c.Data.Effects.Add(new ReplayEffect { Time = at, Unit = near.Data.Unit, Asset = asset.name, Position = key.Position,
+            Rotation = key.Rotation, Scale = Math.Clamp(where.lossyScale.x, 0.01f, 100) });
+        if (c.Data.Effects.Count == 1) Trace.Write($"replay: first gun flash at {at:0.0} s, '{asset.name}' on {near.Data.Unit}, {best:0.0} m from it");
+    }
+
     void CaptureAudio(Capture c, float at)
     {
         c.Data.Duration = Math.Max(c.Data.Duration, at);
+        bool heard = false;
         while (audioEvents.TryDequeue(out var e))
             if (BattleSoundSource(e.Source))
             {
@@ -114,7 +146,14 @@ public sealed partial class BattleEditor
                 { CaptureSoundKey(c, previous, Math.Min(at, e.Time), false); previous.Ended = true; }
                 if (NewSound(c, e.Source, e.Clip, Math.Min(at, e.Time), e.Shot, e.Volume) is { } sound && !e.Shot)
                     c.RegularSounds[e.Source.Pointer] = sound;
+                heard = true;
             }
+        // A shot's sound starts in the frame its flash does: looked for then, and every tenth of a second besides.
+        if (heard || at >= c.NextFlashLook)
+        {
+            c.NextFlashLook = at + 0.1f;
+            Guard.Run("replay gun flash recording", () => CaptureFlashes(c, at));
+        }
         if (at >= c.NextAudioDiscovery)
         { c.AudioSources = FindObjectsOfType<AudioSource>().Where(BattleSoundSource).ToArray(); c.NextAudioDiscovery = at + .25f; }
         foreach (var source in c.AudioSources)

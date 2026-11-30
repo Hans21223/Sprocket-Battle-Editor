@@ -24,6 +24,7 @@ internal static class NativeDesigner
         public string Path = "", Status = "Opening the vehicle designer...";
         public Func<NativeTask?> OpenDesigner = null!;
         public string Scene = "";
+        public Vector3? DesignAt; // where the design stands on the map (Edit design: its tank's spot)
         public Action<string?> Resume = null!;
         public Stage Stage;
         public float Since, SavingSince, NextSceneCheck;
@@ -41,6 +42,7 @@ internal static class NativeDesigner
         public Faction? PreviousFaction;
         public bool FactionChanged;
         public bool Loaded, Saving, ReturnQueued, FailureLogged;
+        public bool OnBattleMap; // opened on a battle's own map: that battle's rules, not the map scenario's tech cap
         public Preparation? Battle;
     }
 
@@ -79,16 +81,38 @@ internal static class NativeDesigner
             Directory = System.IO.Path.Combine(Files.Battles, "Drafts", Guid.NewGuid().ToString("N")),
         };
         battle.Designs.Add(path);
-        var next = new Visit { Path = path, Scene = scene, OpenDesigner = () =>
-            scenes!.Load(loadName, new Il2CppReferenceArray<Il2CppSystem.Object>(new Il2CppSystem.Object[]
-            { new GameSetupContext { Mode = SupportedGameModes.Sandbox } }), SceneLoadOptions.None,
-            Il2CppSystem.Threading.CancellationToken.None),
+        var next = new Visit { Path = path, Scene = scene, OpenDesigner = SandboxOn(scenes!, loadName), OnBattleMap = true,
             Battle = battle, Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
         MatchFaction(next);
         visit = next;
         Trace.Write($"designer: preparing '{file.Name}' with up to {file.PickCapacity} player tanks; map='{map}', scene='{scene}', setupMode=Sandbox");
         return true;
     }
+
+    /// The editor's Edit design: `path` opened in the full designer on the battle's `map`, where the tank stands (`at`).
+    /// The game's own Save dialog keeps it (under any name); `resume` gets the saved file's path, or null when returned
+    /// without saving.
+    internal static bool BeginEdit(string map, string path, Vector3? at, Action<string?> resume)
+    {
+        if (visit != null) return false;
+        var scenes = ISceneManager.Instance ?? UnityEngine.Object.FindObjectOfType<Sprocket.MainMenu>()?.context?.SceneManager;
+        string scene;
+        try { scene = ResolveDesignerScene(scenes, map); }
+        catch (Exception ex)
+        { Trace.Write($"designer: map '{map}' can't open: {ex.Message}"); MainMenu.Tell(ex.Message); return false; }
+        string loadName = MapBridge.Call("CustomMapLoadName", map) ?? scene;
+        var next = new Visit { Path = path, Scene = scene, OpenDesigner = SandboxOn(scenes!, loadName), OnBattleMap = true, Resume = resume,
+            DesignAt = loadName != scene ? at : null, Since = Time.unscaledTime, Status = "Opening the vehicle designer on " + map + "..." };
+        MatchFaction(next);
+        visit = next;
+        Trace.Write($"designer: editing {path} on map='{map}', scene='{scene}'");
+        return true;
+    }
+
+    static Func<NativeTask?> SandboxOn(ISceneManager scenes, string loadName) => () =>
+        scenes.Load(loadName, new Il2CppReferenceArray<Il2CppSystem.Object>(new Il2CppSystem.Object[]
+        { new GameSetupContext { Mode = SupportedGameModes.Sandbox } }), SceneLoadOptions.None,
+        Il2CppSystem.Threading.CancellationToken.None);
 
     internal static bool Begin(string path, Action openSandbox, Action<string?> resume)
     {
@@ -164,6 +188,10 @@ internal static class NativeDesigner
                 if (v.ReturnQueued) { Resume(v); return; }
                 v.Stage = Stage.OpeningDesigner; v.Since = Time.unscaledTime;
                 Trace.Write($"designer: loading scene='{v.Scene}', setupMode={(v.Battle != null ? "Sandbox" : "native Sandbox menu")}");
+                // Where the tank stands in the battle, for a custom map to put the design (moved after the designer
+                // opened, the design and its camera came apart).
+                if (v.DesignAt is { } at)
+                    Trace.Write($"designer: design at its tank's spot {at}: {MapBridge.Call("DesignerSpot", FormattableString.Invariant($"{at.x};{at.y};{at.z}")) ?? "not a custom map"}");
                 v.SceneLoading = v.OpenDesigner();
             }
             else if (v.Stage == Stage.OpeningDesigner)
@@ -173,11 +201,11 @@ internal static class NativeDesigner
                 var core = UnityEngine.Object.FindObjectOfType<VehicleDesignerCore>();
                 if (v.SceneLoading?.IsCompleted != false && core != null && core.HasEditor && core.editorState == VehicleDesignerCore.EditorState.Running)
                 {
-                    var game = UnityEngine.Object.FindObjectOfType<GameController>();
+                    var game = Battle.Controller();
                     Trace.Write($"designer: scene='{v.Scene}', actualScene='{game?.gameObject.scene.name}' ready; coreState={core.editorState}");
                     v.SceneLoading = null;
                     v.Core = core;
-                    if (v.Battle != null)
+                    if (v.OnBattleMap)
                     {
                         // The custom battle's era rules govern preparation, rather than this map's stock scenario cap.
                         // Preserve the scene's original value for a visit that ends without destroying the editor.
@@ -557,7 +585,7 @@ internal static class NativeDesigner
         }
         var scenes = ISceneManager.Instance ?? throw new InvalidOperationException("The game's scene manager wasn't found");
         if (!scenes.TryGetFirstScene(SceneFlags.MainMenu, out var mainMenu)) throw new InvalidOperationException("The game's main menu scene wasn't found");
-        if (UnityEngine.Object.FindObjectOfType<GameController>() is not { } game) throw new InvalidOperationException("The game's scene controller wasn't found");
+        if (Battle.Controller() is not { } game) throw new InvalidOperationException("The game's scene controller wasn't found");
         v.Stage = Stage.Returning; v.Since = Time.unscaledTime; v.Status = "Returning to battle setup...";
         Unbind(v);
         game.RequestSceneChange(mainMenu);

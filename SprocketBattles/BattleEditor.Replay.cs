@@ -19,21 +19,36 @@ public sealed partial class BattleEditor
         internal readonly Dictionary<string, int> Geometry = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, int> SurfaceIdentities = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, int> DesignVertices = new(StringComparer.OrdinalIgnoreCase);
-        internal int Owner, Scene, Vertices, Parts, Keys, TextureBytes, BeltBytes, AudioBytes, AudioKeys;
+        internal int Owner, Scene, Vertices, Parts, Keys, TextureBytes, BeltBytes, AudioBytes, AudioKeys, Samples;
         internal long VisualBytes, AudioDecodedBytes, BeltDecodedBytes;
         internal float Start, Next, NextCamera, Speed = 1;
         internal readonly Dictionary<IntPtr, int> AudioClips = new();
         internal readonly Dictionary<IntPtr, CapturedSound> RegularSounds = new();
         internal readonly List<CapturedSound> AudioTracks = new();
         internal AudioSource[] AudioSources = Array.Empty<AudioSource>();
-        internal float NextAudioDiscovery;
+        internal float NextAudioDiscovery, NextFlashLook;
+        internal HashSet<IntPtr> Flashes = new();
     }
     sealed class CapturedActor
     {
         internal VehicleBehaviour Tank = null!;
         internal ReplayActor Data = new();
-        internal readonly List<(Transform Transform, Renderer Renderer, VehicleRendererGroup? Group, ReplayPart Part)> Parts = new();
+        internal readonly List<CapturedJoint> Joints = new();
         internal readonly List<CapturedBelt> Belts = new();
+        internal readonly List<(Sprocket.ContinuousTracks.Instanced.TrackBeltInstancedRenderer Renderer, Sprocket.Vehicles.Tracks.Belts.TrackBelt? Belt)> PendingBelts = new();
+        internal (UnityEngine.VFX.VisualEffect Effect, int Rate, int Richness)? Exhaust;
+    }
+    /// A transform under a recorded tank, watched for the game moving it (its local pose): a turret, a gun, a wheel's or
+    /// a suspension arm's travel. It becomes a recorded part once it moves; a wheel's spin is left to playback (Radius).
+    sealed class CapturedJoint
+    {
+        internal Transform Transform = null!;
+        internal string Key = "";
+        internal Vector3 Position;
+        internal Quaternion Rotation;
+        internal float Radius, Checked;
+        internal bool Hot; // looked at every sample (bodies, parts, wheels, and whatever was seen moving), else every tenth
+        internal ReplayPart? Part;
     }
 
     void RecordReplay()
@@ -65,7 +80,7 @@ public sealed partial class BattleEditor
         var copy = BattleFile.FromJson(battle.ToJson());
         copy.Name = $"{battle.Name} replay {DateTime.Now:yyyy-MM-dd HH-mm-ss}";
         copy.Gauntlet = null; copy.Locked = false; copy.FreeForAllSpawns = null;
-        var data = new ReplayData { VisualVersion = 3, CaptureSpeed = Time.timeScale > 0 ? Time.timeScale : 1,
+        var data = new ReplayData { VisualVersion = 4, CaptureSpeed = Time.timeScale > 0 ? Time.timeScale : 1,
             AudioIncomplete = !ReplayAudioHooks.Attached };
         copy.Cinema = new CinemaData { Replay = data, PlayOnStart = false };
         copy.Cinema.Cameras.Add(new CameraTrack { Name = "Recorded camera" });
@@ -79,7 +94,7 @@ public sealed partial class BattleEditor
             foreach (var (id, tank) in tanks) if (tank != null) CaptureActor(capture, id, tank);
             CaptureFrame(capture, 0);
             CaptureAudio(capture, 0);
-            Trace.Write($"replay: recording '{battle.Name}', {capture.Actors.Count} tanks, {capture.Parts} visual parts");
+            Trace.Write($"replay: recording '{battle.Name}', {capture.Actors.Count} tanks, {capture.Actors.Sum(a => a.Joints.Count)} transforms watched");
             Say($"Recording replay. {Plugin.EditorKey} stops, saves and opens it for cinematic editing.");
         }
         catch { recordingReplay = null; throw; }
@@ -94,7 +109,7 @@ public sealed partial class BattleEditor
         actor.Data.Keys.Add(pose); capture.Keys++;
         if (at > 0) { actor.Data.Keys.Add(ReplayKey(tank.transform, null, at, true)); capture.Keys++; }
 
-        CaptureVisuals(capture, actor);
+        CapturePoses(capture, actor, at);
         capture.Actors.Add(actor); capture.Data.Actors.Add(actor.Data);
     }
 
@@ -122,6 +137,8 @@ public sealed partial class BattleEditor
         void Add(List<ReplayPoseKey> keys, ReplayPoseKey key)
         {
             if (keys[^1].Time == at) keys[^1] = key;
+            // Steady motion (a turret turning, a tank driving straight) keeps its end points, not ten keys a second.
+            else if (keys.Count >= 2 && ReplayPoses.OnTheWay(keys[^2], keys[^1], key)) keys[^1] = key;
             else { keys.Add(key); c.Keys++; }
         }
         foreach (var actor in c.Actors)
@@ -130,23 +147,44 @@ public sealed partial class BattleEditor
             bool alive = tank != null && tank.gameObject.activeInHierarchy;
             if (alive) Add(actor.Data.Keys, ReplayKey(tank!.transform, null, at, true));
             else if (actor.Data.Keys[^1].Visible) Add(actor.Data.Keys, Missing(actor.Data.Keys[^1], at));
-            foreach (var (part, renderer, group, data) in actor.Parts)
-            {
-                // A camera LOD switch disables the chosen renderer; it must not remove the recorded part.
-                bool visible = alive && part != null && renderer != null
-                    && (group != null ? group.visible : part.gameObject.activeInHierarchy && renderer.enabled);
-                // Static parts stay local to the moving hull; only moving/hidden parts need subsequent samples.
-                var key = visible ? ReplayKey(part!, tank!.transform, at, true) : Missing(data.Keys[^1], at);
-                var before = data.Keys[^1];
-                if (Changed(before, key))
+            // The transforms the game moved since they were last looked at. Past three quarters of the keys only the
+            // tanks themselves are kept, so a long battle still records to its end.
+            if (alive && c.Keys < ReplayData.MaxKeys / 4 * 3)
+                for (int i = 0; i < actor.Joints.Count; i++)
                 {
-                    float hold = Math.Max(0, at - 0.1f);
-                    if (hold > before.Time) { data.Keys.Add(CopyAt(before, hold)); c.Keys++; }
-                    Add(data.Keys, key);
+                    var j = actor.Joints[i];
+                    if (!j.Hot && (i + c.Samples) % 10 != 0 || j.Transform == null) continue;
+                    j.Transform.GetLocalPositionAndRotation(out var p, out var q);
+                    if (j.Radius > 0) q = j.Rotation; // a wheel: its travel only
+                    if (!Moved(p, j.Position, q, j.Rotation)) { j.Checked = at; continue; }
+                    j.Hot = true;
+                    if (j.Part == null)
+                    {
+                        if (c.Parts >= ReplayData.MaxParts) { c.Data.Simplified = true; continue; }
+                        j.Part = new ReplayPart { Mesh = -1, Key = j.Key, Radius = j.Radius };
+                        j.Part.Keys.Add(LocalKey(j.Position, j.Rotation, 0)); c.Keys++;
+                        actor.Data.Parts.Add(j.Part); c.Parts++;
+                    }
+                    // Held where it was last seen still, so a move a slow look finds doesn't snap.
+                    if (j.Checked > j.Part.Keys[^1].Time) { j.Part.Keys.Add(LocalKey(j.Position, j.Rotation, j.Checked)); c.Keys++; }
+                    Add(j.Part.Keys, LocalKey(p, q, at));
+                    j.Position = p; j.Rotation = q; j.Checked = at;
                 }
+            else if (alive) c.Data.Simplified = true;
+            // The engine's smoke as the game drew it (its rate and darkness), kept when it changes.
+            if (alive && actor.Exhaust is { } exhaust && exhaust.Effect != null && exhaust.Effect.HasFloat(exhaust.Rate))
+            {
+                float rate = exhaust.Effect.GetFloat(exhaust.Rate);
+                float dark = exhaust.Effect.HasFloat(exhaust.Richness) ? exhaust.Effect.GetFloat(exhaust.Richness) : 0;
+                var smoke = actor.Data.Smoke;
+                if (smoke.Count == 0 || at - smoke[^1].Time >= 0.25f
+                    && (Math.Abs(rate - smoke[^1].Rate) > 0.05f * Math.Max(1, Math.Abs(smoke[^1].Rate)) || Math.Abs(dark - smoke[^1].Richness) > 0.05f))
+                { smoke.Add(new ReplaySmokeKey { Time = at, Rate = rate, Richness = dark }); c.Keys++; }
             }
+            if (alive && actor.PendingBelts.Count > 0) CaptureBelts(c, actor);
             foreach (var belt in actor.Belts) CaptureBeltFrame(c, actor, belt, at, alive);
         }
+        c.Samples++;
         c.Data.Duration = at;
         if (at >= c.NextCamera && Camera.main is { } camera && SpawnGround.Finite(camera.transform.position)
             && float.IsFinite(camera.fieldOfView) && camera.fieldOfView > 0 && camera.fieldOfView < 180)
@@ -161,10 +199,11 @@ public sealed partial class BattleEditor
     static ReplayPoseKey CopyAt(ReplayPoseKey from, float time) => new() { Time = time, Position = from.Position,
         Rotation = from.Rotation, Scale = from.Scale, Visible = from.Visible };
     static ReplayPoseKey Missing(ReplayPoseKey from, float time) { var key = CopyAt(from, time); key.Visible = false; return key; }
-    static bool Changed(ReplayPoseKey a, ReplayPoseKey b) => a.Visible != b.Visible
-        || a.Position.Zip(b.Position, (x, y) => Math.Abs(x - y)).Any(n => n > 0.002f)
-        || a.Rotation.Zip(b.Rotation, (x, y) => Math.Abs(x - y)).Any(n => n > 0.001f)
-        || a.Scale.Zip(b.Scale, (x, y) => Math.Abs(x - y)).Any(n => n > 0.002f);
+    static ReplayPoseKey LocalKey(Vector3 position, Quaternion rotation, float time) =>
+        new() { Time = time, Position = Files.Array(position), Rotation = Q(rotation), Scale = new[] { 1f, 1f, 1f }, Visible = true };
+    // 5 mm or half a degree: finer than the eye tells, and suspension jitter below it would fill the recording.
+    static bool Moved(Vector3 a, Vector3 b, Quaternion p, Quaternion q) => Math.Abs(a.x - b.x) > .005f || Math.Abs(a.y - b.y) > .005f
+        || Math.Abs(a.z - b.z) > .005f || Math.Abs(p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w) < .99999f;
 
     void ReplayTick()
     {
@@ -202,7 +241,9 @@ public sealed partial class BattleEditor
             SavedFiles.Write(path, c.Recording.ToJson(), overwrite: false);
             try { ReplaySummary.Write(path, c.Recording); }
             catch (Exception ex) { Trace.Write($"replay list metadata: {ex.Message}"); }
-            Trace.Write($"replay: saved {path}, {c.Data.Duration:0.0} s, {c.Keys} pose samples, {c.Data.Actors.Sum(a => a.Belts.Sum(b => b.Count))} track segments, {c.Data.Sounds.Count} sounds, {c.Data.Surfaces.Count} materials");
+            Trace.Write($"replay: saved {path}, {c.Data.Duration:0.0} s, {c.Keys} pose samples, {c.Data.Actors.Sum(a => a.Belts.Sum(b => b.Count))} track segments, {c.Data.Sounds.Count} sounds, {c.Data.Surfaces.Count} materials, "
+                + $"{c.Data.Actors.Sum(a => a.Parts.Count)} moving parts, {c.Data.Effects.Count} gun flashes, {c.Data.Actors.Sum(a => a.Smoke.Count)} smoke keys, "
+                + $"{c.Actors.Sum(a => a.PendingBelts.Count)} belts never drawn");
             if (edit && Battle.Mode is { } mode && mode.GetInstanceID() == c.Owner && mode.gameObject.scene.handle == c.Scene)
             {
                 Enter(mode);
@@ -216,11 +257,12 @@ public sealed partial class BattleEditor
 
     void ReplayRecordingPanel()
     {
-        buttons.Clear();
-        var box = Panel(new Rect((Screen.width - 540) / 2f, 16, 540, 2 * Row + 2 * Pad));
-        GUI.Label(new Rect(box.x + Pad, box.y + Pad, 524, Row),
-            $"Recording replay: {recordingReplay!.Data.Duration:0.0} s. {Plugin.EditorKey}: stop & edit");
-        Button(new Rect(box.x + Pad, box.y + Pad + Row, 258, Row - 3), "Stop & edit", () => StopReplayCapture(true));
-        Button(new Rect(box.x + 274, box.y + Pad + Row, 258, Row - 3), "Stop & save", () => StopReplayCapture(false));
+        var strip = Ui.Panel(new Rect((Ui.W - 560) / 2f, 12, 560, 46));
+        var r = strip.Inset(12, 8);
+        Ui.Fill(new Rect(r.x, r.y + (r.height - 10) / 2, 10, 10), Ui.Danger); // recording now
+        r.TakeLeft(14);
+        Ui.Button(r.TakeRight(110), "Stop & save", () => StopReplayCapture(false));
+        Ui.Button(r.TakeRight(120), "Stop & edit", () => StopReplayCapture(true), Ui.Look.Primary, tip: $"{Plugin.EditorKey} does this too");
+        Ui.Label(r, $"Recording  {recordingReplay!.Data.Duration:0.0} s", Ui.Body, Ui.Ink);
     }
 }

@@ -24,7 +24,7 @@ public sealed partial class BattleEditor
         if (Battle.RestartQueued || !Battle.Spawned(mode))
         { Say($"The battle is loading. Press {Plugin.EditorKey} when its tanks are ready."); return; }
         if (commanding) StopCommand();
-        var controller = UnityEngine.Object.FindObjectOfType<Sprocket.GameControl.GameController>();
+        var controller = Battle.Controller();
         if (UnityEngine.SceneManagement.SceneManager.GetSceneByName("PauseMenu").isLoaded
             || controller != null && controller.PauseState != Sprocket.PauseState.Unpaused)
         {
@@ -59,7 +59,7 @@ public sealed partial class BattleEditor
         var mode = Battle.Mode;
         if (mode == null || !mode.gameObject.scene.isLoaded || !suspendedEditor.Matches(mode.GetInstanceID(), mode.gameObject.scene.handle))
         { suspendedEditor.Clear(); return; }
-        var controller = UnityEngine.Object.FindObjectOfType<Sprocket.GameControl.GameController>();
+        var controller = Battle.Controller();
         if (controller != null && controller.PauseState is Sprocket.PauseState.Paused or Sprocket.PauseState.Pausing)
             controller.timescaleOnPause = suspendedEditor.Speed; // Native Resume must not restore the editor's frozen zero clock.
         if (suspendedEditor.Waiting && !UnityEngine.SceneManagement.SceneManager.GetSceneByName("PauseMenu").isLoaded

@@ -5,11 +5,16 @@ any of your designs (or the game's own tanks and AT guns) for either team, give 
 with zones, mines, obstacles, rules and artillery, and film it with a keyframed, multi-camera cinematic. In any custom
 battle you can also command every tank on the field, or take over one tank's driving, turret and gun.
 
-For **Sprocket 0.2.55.5 and 0.2.56** with the [Sprocket Mod Loader](https://github.com/Hans21223/Sprocket-Mod-Loader)
+For **Sprocket 0.2.55.5 to 0.2.57 (stable and experimental)** with the [Sprocket Mod Loader](https://github.com/Hans21223/Sprocket-Mod-Loader)
 (BepInEx 6 IL2CPP).
 
-Both plugins compile against both game versions' interop, so every Harmony patch target and game member they use
+Both plugins compile against 0.2.55.5's and 0.2.57's interop, so every Harmony patch target and game member they use
 exists in each, and the offline regression suites pass.
+
+**0.19.0 includes Battle Editor 0.19.0 and Map Framework 1.1.2.** Every screen is rebuilt in the base game's look
+(the menu is laid out like its Scenarios screen, and the editor has a Hierarchy of tanks, zones and cameras). Replays
+show the battle's own tanks with every part, decal and paint layer, turrets turning and guns firing. Edit design opens
+the selected tank in the game's vehicle designer, and fog works on custom maps. See [CHANGELOG.md](CHANGELOG.md).
 
 **0.18.2 includes Battle Editor 0.18.2 and Map Framework 1.1.1.** Map Framework 1.1 builds OBJ and Garry's Mod maps
 without Unity, gives Garry's Mod maps (`.gma`, `.bsp`) their own sun, sky, fog and lamps, and keeps a map's own lighting, water and breakable scenery. Map Framework makes Ambush,
@@ -150,18 +155,24 @@ cancel) leaves the editor for the game's pause menu.
   for, stopping to fire or firing on the move), and **Reserve** (kept off the map until a rule brings its team's
   reserves in). The path points show about when the tank gets to each.
 - Your designs come from `Documents\My Games\Sprocket\Factions`; the game's own vehicles (its AT guns, scenario and
-  historical tanks) are listed too, marked "(base game)". **Faction** (< and >, or click its name) shows one faction's
-  designs, the game's own ("Base game"), or all of them. **Era** does the same by era: the game's own and any custom
-  era files in `Sprocket_Data\StreamingAssets\Eras`, a design's era by the date it was made (or the era an older
-  design names).
+  historical tanks) are listed too, marked "(base game)". **Search designs** filters by name; the **faction** and
+  **era** dropdowns show one faction's designs, the game's own ("Base game"), or all of them, and one era: the game's
+  own and any custom era files in `Sprocket_Data\StreamingAssets\Eras`, a design's era by the date it was made (or
+  the era an older design names).
+- **Edit design** (the selected tank's panel) saves the battle and opens that tank in the game's vehicle designer on
+  the battle's map. Save there with the game's own dialog (any name) and **Save & return**: the editor opens the
+  battle again with the saved design as that tank's. **Use list design** swaps in the design picked in the list.
+- The **Battle** settings under the list: mode, time of day and **fog** (None to Very Heavy; it shows in the battle,
+  the editor keeps the view clear).
 - Playing a battle with player choices opens the game's full vehicle designer on the chosen battle map. Load and edit your tanks there,
   then use its Play arrow or Space. Your choices replace the marked positions and keep their orders and mission
   roles. The native Custom Battle screen is used only behind the loading cover to start the configured battle.
-- **Load saved** (Ctrl+L) lists the battles saved on this map, newest first; click one to load it, Esc to close.
+- **Open** (Ctrl+L) lists the battles saved on this map, newest first; click one to open it, Esc to close. F9 leaves
+  the editor for the battle and comes back (there is no Leave button: it closed the editor for good).
 
 **Mission**
-- **Player tank limits** opens a scrollable fold in the left panel. Set player choices and limits here, then Save.
-  Close the fold to return to placement tools and zones; the Rules panel stays visible.
+- **Player tank limits** (the button at the bottom of the Mission panel) shows the player choices and limits in its
+  place; close it to return to the tools and zones. The Rules panel stays visible.
 - **Zones** (named circles), **AT mines** (the game's own mine), **hedgehogs** (break like the game's), **concrete
   blocks**, **AT guns** (the game's, placed as units) and an **erase** tool.
 - **Rules**: *when* (after a time, a tank destroyed, a team wiped out, a team has lost N, a team or tank enters a zone,
@@ -169,19 +180,21 @@ cancel) leaves the editor for the game's pause menu.
   240 mm, a team's reserves arrive, a team or tank drives to a zone). Each rule fires once.
 
 **Cinematic**
-- **Record battle** in **Cinematic setup** starts the placed battle and records its tank movement, visible part poses and a camera key
+- **Record battle** in the **Cinematic** panel starts the placed battle and records its tank movement, visible part poses and a camera key
   every two seconds. **F9** or **Stop & edit** saves the recording and opens it in the cinematic editor;
   **Stop & save** keeps playing. Recording stops and saves on scene exit or at its duration/storage limit.
 - During a running Battle Editor battle, **F10 → Record current battle** records from the current instant without
   restarting, respawning tanks or rerunning the AI. Replay stores movement and models from the actual battle;
   it keeps editable 3D data rather than fixed video frames so cameras can be changed afterward.
-- **Replays — Edit** opens the recorded replay list, with names, maps and durations. Choose **Edit** to open its
-  map in the separate **Replay Editor**, scrub recorded movement and edit cameras/cuts. **Preview** and **Play replay** show recorded visual actors over
-  a frozen map. They do not rerun the battle AI or move live vehicle physics.
-  **Save replay edits** writes a separate editable cinematic battle; the original recording is unchanged.
-  **Load saved replay edits** opens those edits. **Back to battle** restores the previous battle tab;
-  when opened on another map, **Main menu** leaves the replay workspace. Battle setup controls are hidden here.
-  Recordings are in `Documents\My Games\Sprocket\Battles\Replays`.
+- **Recorded replays** opens the list of recordings, with names, maps and durations. Click one to open it in the
+  **Replay editor**, scrub the recorded movement and edit cameras and cuts. **Play replay** (Enter) shows it through
+  your cameras over the frozen map; it doesn't rerun the battle AI or physics. **Save edits** writes a separate
+  editable cinematic battle; the recording never changes. **Saved edits** opens those. **Main menu** leaves the
+  replay. Recordings are in `Documents\My Games\Sprocket\Battles\Replays`.
+- Replays recorded from 0.19.0 show the game's own tanks: opening one starts its map with its tanks spawned from
+  their designs, frozen, and posed part by part (each part by its id) from the recording, so every plate, paint
+  layer and decal shows as the game draws it. A design changed since the recording shows as it is now. Older
+  recordings still play their copied models (with their limits below); record again for the real tanks.
   Tanks use lit models with captured paint textures, normals, UVs and separate material slots. Capture selects one
   model per part, excludes shadow/LOD duplicates and reads GPU-only meshes. Shared geometry and a reserved allowance
   for each design prevent one design from consuming every tank's geometry budget. Oversized models use a lower LOD
@@ -254,7 +267,7 @@ Complete your selected 2 to 30 rounds to win. Losing your tank ends the run.
 | Editor | W A S D, R / F (Shift: faster) | Fly |
 | Editor | Tab, 1 / 2 | Next design, team |
 | Editor | Q / E, Delete | Turn, remove the picked tank |
-| Editor | Ctrl+S / Ctrl+L, T | Save / the saved battles on this map, top view |
+| Editor | Ctrl+S / Ctrl+L, T | Save / open a battle saved on this map, top view |
 | Editor | Enter | Play |
 | Editor | Esc | Cancel a tool, or leave for the pause menu |
 | Command view | Space, Esc | Pause; drop the selection, or leave for the pause menu |
@@ -293,6 +306,7 @@ partly:
 - Map Framework 1.1.0: maps the game builds without Unity, and their check in the main menu (the conversion and the
   OBJ reading were checked offline on real Garry's Mod maps); Garry's Mod maps' sun, sky, fog and lamps (the sky's
   six images were checked to join up offline; its orientation in Unity and the brightness levels were not).
+- 0.19.0: Edit design's round trip back to the battle, and typed text from the game's text event.
 
 ## Building
 

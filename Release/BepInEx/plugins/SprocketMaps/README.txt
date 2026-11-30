@@ -1,7 +1,10 @@
-Map Framework 1.1.1 (Beta)
+Map Framework 1.1.2 (Beta)
 https://github.com/Hans21223/Sprocket-Battle-Editor
 
-For Sprocket 0.2.55.5 and 0.2.56 with the Sprocket Mod Loader (BepInEx 6 IL2CPP). Unity remains 6000.3.21f1.
+For Sprocket 0.2.55.5 to 0.2.57 with the Sprocket Mod Loader (BepInEx 6 IL2CPP). Unity remains 6000.3.21f1.
+New in 1.1.2: the vehicle designer on custom maps stands at the map's starting point without being turned, and
+the Battle Editor's Edit design opens it where the tank stands. A Unity Terrain needs its own enabled Terrain
+Collider (see the guide, docs/Making-Custom-Maps.pdf in the repository).
 New in 1.1.1: every custom map takes 16 tanks a side; one without checked starting areas starts its teams on open
 ground far apart. A map's own fog shows only with Lighting > Map fog on (off by default), and its own lighting is
 20% dimmer. Only the 32 map lamps nearest the camera shine (the 6 nearest with shadows), which stops lamp flicker.

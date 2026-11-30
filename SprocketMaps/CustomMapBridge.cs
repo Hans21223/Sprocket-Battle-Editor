@@ -113,6 +113,15 @@ internal static class CustomMapBridge
         catch (Exception ex) { lampTicksFailed = true; Plugin.ModLog.LogWarning($"Map lamps stay as they are: {ex.Message}"); }
     }
     internal static string? TakeLoadFailure() { var reason = loadFailure; loadFailure = null; return reason; }
+
+    static Vector3? designerSpot;
+    internal static string? WantDesignerSpot(string? at)
+    {
+        var n = (at ?? "").Split(';').Select(p => float.TryParse(p, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : float.NaN).ToArray();
+        designerSpot = n.Length == 3 && n.All(float.IsFinite) ? new Vector3(n[0], n[1], n[2]) : null;
+        return designerSpot == null ? "not understood" : "asked of the Map Framework";
+    }
     internal static void Disable(string userReason)
     {
         disabledReason = userReason;
@@ -443,8 +452,10 @@ internal static class CustomMapBridge
     static void AdaptNativeAuthoring(Session s, Vector2 attackers, Vector2 defenders)
     {
         var spawn = CustomGround(s, attackers);
-        var toward = new Vector3(defenders.x - attackers.x, 0, defenders.y - attackers.y);
-        var facing = Quaternion.LookRotation(toward);
+        // A spot asked for once (DesignerSpot), where there's ground under it: the design stands there.
+        if (designerSpot is { } wanted && Physics.Raycast(wanted + Vector3.up * 2, Vector3.down, out var ground, 6, ~0, QueryTriggerInteraction.Ignore))
+            spawn = ground.point + Vector3.up * 0.5f;
+        designerSpot = null;
         var markers = new HashSet<IntPtr>();
         var locators = new HashSet<IntPtr>();
         foreach (var root in s.Controller.gameObject.scene.GetRootGameObjects())
@@ -464,7 +475,9 @@ internal static class CustomMapBridge
                 if (area == null || marker == null || marker.gameObject.scene.handle != s.Controller.gameObject.scene.handle
                     || !markers.Add(marker.Pointer)) continue;
                 s.DesignerMarkers.Add((area, marker, marker.position, marker.rotation, area.transformChanged));
-                marker.SetPositionAndRotation(spawn, facing);
+                // Moved, not turned: a design turned away from the carrier's own heading mirrored parts wrongly
+                // (a player's test on Demo City, 2026-11-29); stock designer spots aren't turned.
+                marker.position = spawn;
                 area.transformChanged = true;
             }
             foreach (var spawnEvent in root.GetComponentsInChildren<StageVehicleSpawnEvent>(true))

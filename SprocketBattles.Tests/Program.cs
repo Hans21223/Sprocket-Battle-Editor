@@ -49,6 +49,7 @@ MovementHoldTests.Run();
 FreeForAllRulesTests.Run();
 RandomSpawnTests.Run();
 GauntletRulesTests.Run();
+CareerRulesTests.Run();
 DesignPoolRulesTests.Run();
 MapOwnershipTests.Run();
 CustomMapLifetimeTests.Run();

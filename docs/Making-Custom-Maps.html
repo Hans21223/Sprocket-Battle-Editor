@@ -65,6 +65,14 @@
   .fig-text { fill: var(--muted); font: 13px var(--body); }
   .fig-label { fill: var(--ink); font: 600 13px var(--display); letter-spacing: .04em; }
   footer { margin-top: 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); padding-top: 16px; }
+  /* The PDF (Edge's print to PDF): rows, notes and figures stay whole, headings stay with their text. */
+  @media print {
+    body { font-size: 16px; }
+    .page { padding-block: 0; }
+    footer { margin-top: 24px; }
+    tr, .note, pre, figure { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+  }
 </style>
 
 <div class="page">
@@ -140,8 +148,8 @@
     <div class="table-wrap"><table>
       <thead><tr><th>Check</th><th>Requirement</th></tr></thead>
       <tbody>
-        <tr><td>Size</td><td class="num">100 m to 10 km on both horizontal axes</td></tr>
-        <tr><td>Collision</td><td>Automatic: every mesh becomes solid. Tanks drive on what you see.</td></tr>
+        <tr><td>Size</td><td>100 m to 10 km on both horizontal axes, measured over everything solid</td></tr>
+        <tr><td>Collision</td><td>Automatic: every mesh becomes solid. A Unity Terrain is solid only through its Terrain Collider. Tanks drive on what you see.</td></tr>
         <tr><td>Tank navigation</td><td class="num">Tank radius 2.5 m, height 5 m, steepest slope 23°, largest step 0.5 m</td></tr>
         <tr><td>Starting areas</td><td>Two clear, flat areas at least 100 m apart, joined by drivable ground</td></tr>
         <tr><td>Team size</td><td class="num">Tries 16 tanks per side, then 8, 4, 2 and 1</td></tr>
@@ -191,6 +199,8 @@
     <h2 id="terrain">Terrain</h2>
     <p>A Unity scene can use Unity Terrain. Its heights and up to 8 painted layers, with their normal and mask maps, carry over. Layers beyond the eighth are ignored, because the game's terrain shader draws eight.</p>
     <ul>
+      <li>Keep the terrain's <strong>Terrain Collider</strong> (Unity adds one with the terrain): enabled, and using the same Terrain Data. Only meshes get collision added, so without it the terrain isn't solid, tanks fall through it, and it doesn't count toward the 100 m size.</li>
+      <li>Export a <code>.unitypackage</code> with <strong>Include dependencies</strong> on, so the Terrain Data asset goes with the scene.</li>
       <li>Terrain grass and rocks carry over when their materials use Unity's Standard shader. Grass made for URP or HDRP loses its texture.</li>
       <li>Place trees as ordinary objects, not terrain trees, which are not converted. Name them <code>Sprocket Tree</code> to make them destructible.</li>
     </ul>
@@ -255,7 +265,7 @@
       <tbody>
         <tr><td>Automatic map import needs Unity 6000.3.21f1 installed.</td><td>For FBX models and Unity packages: install that exact version, or set its path in the config file. OBJ and Garry's Mod maps are built in the game instead (unless <code>Build maps in the game</code> is Never).</td></tr>
         <tr><td>No scenery model or Unity scene found.</td><td>The folder or archive needs an OBJ, FBX, <code>.unity</code> or <code>.prefab</code>.</td></tr>
-        <tr><td>Map ground must span at least 100 metres on both horizontal axes and no more than 10 kilometres.</td><td>Check the scale: many tools export in centimetres. Make sure the ground is part of the model.</td></tr>
+        <tr><td>Map ground must span at least 100 metres on both horizontal axes and no more than 10 kilometres.</td><td>Check the scale: many tools export in centimetres. Make sure the ground is part of the model. Only solid things count: a Unity Terrain needs its enabled <a href="#terrain">Terrain Collider</a> and its Terrain Data in the package; inactive objects, triggers and objects named <code>Sprocket Visual</code>, <code>Sprocket Water Surface</code>, <code>Sprocket Breakable</code> or <code>Sprocket Tree</code> don't count.</td></tr>
         <tr><td>No safe connected tank formation pair exists at capacities 16, 8, 4, 2 or 1.</td><td>Add flat, open areas at least 100 m apart, joined by slopes under 23°, and mark them with the spawn area names.</td></tr>
         <tr><td>Map conversion exceeded its 15-minute limit.</td><td>Reduce texture sizes and object count, or split very large scenes.</td></tr>
       </tbody>

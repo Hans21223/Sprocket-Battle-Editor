@@ -79,6 +79,47 @@ internal static class ReplayMedia
         if (result.Any(x => !float.IsFinite(x) || Math.Abs(x) >= 10000000)) throw new InvalidDataException("Invalid track segment pose.");
         return result;
     }
+    /// A belt frame's segments (10 floats each: position, rotation, scale) moved `distance` m along the loop they make,
+    /// each between the two recorded segments it lands between: forward rolling takes the bottom run backwards (-z).
+    /// Smooth at any speed, where moving each segment straight to its next recorded pose cut corners and jittered.
+    internal static void AlongBelt(float[] frame, int count, float distance, float[] result)
+    {
+        Array.Copy(frame, result, count * 10);
+        if (count < 3 || !float.IsFinite(distance) || distance == 0) return;
+        System.Numerics.Vector3 P(int i) => new(frame[i * 10], frame[i * 10 + 1], frame[i * 10 + 2]);
+        var arc = new float[count + 1];
+        float area = 0; // the loop's turn in the side view (z, y): clockwise runs the bottom backwards
+        for (int i = 1; i <= count; i++)
+        {
+            var a = P(i - 1); var b = P(i % count);
+            arc[i] = arc[i - 1] + System.Numerics.Vector3.Distance(a, b);
+            area += a.Z * b.Y - b.Z * a.Y;
+        }
+        float total = arc[count];
+        if (total < 1e-3f) return;
+        float step = area < 0 ? distance : -distance;
+        for (int i = 0; i < count; i++)
+        {
+            float s = (arc[i] + step) % total; if (s < 0) s += total;
+            int k = Array.BinarySearch(arc, s); if (k < 0) k = ~k - 1;
+            k = Math.Clamp(k, 0, count - 1);
+            float f = arc[k + 1] > arc[k] ? (s - arc[k]) / (arc[k + 1] - arc[k]) : 0;
+            int o = i * 10, a = k * 10, b = (k + 1) % count * 10;
+            for (int j = 0; j < 10; j++) if (j < 3 || j > 6) result[o + j] = frame[a + j] + (frame[b + j] - frame[a + j]) * f;
+            var q = System.Numerics.Quaternion.Slerp(new(frame[a + 3], frame[a + 4], frame[a + 5], frame[a + 6]),
+                new(frame[b + 3], frame[b + 4], frame[b + 5], frame[b + 6]), f);
+            result[o + 3] = q.X; result[o + 4] = q.Y; result[o + 5] = q.Z; result[o + 6] = q.W;
+        }
+    }
+
+    /// The middle (x, z) of a belt frame's segments.
+    internal static (float X, float Z) BeltCentre(float[] frame, int count)
+    {
+        float x = 0, z = 0;
+        for (int i = 0; i < count; i++) { x += frame[i * 10]; z += frame[i * 10 + 2]; }
+        return count > 0 ? (x / count, z / count) : (0, 0);
+    }
+
     internal static byte[] Pack(byte[] bytes)
     {
         using var output = new MemoryStream();

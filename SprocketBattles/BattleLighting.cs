@@ -15,6 +15,57 @@ internal static class BattleLighting
 {
     static LightingScope? scope;
     static string? failed;
+    static string? fogApplied;
+
+    /// The battle's fog, set once the battle runs and again whenever it's changed: on the game's environment, or on a
+    /// custom map (which has none) the Battle Editor's own fog volume. A restart sets the launch fog back, so it's
+    /// applied again after one; the editor keeps fog off while it's open, so it waits for that to close.
+    internal static void Fog(DeathmatchGameMode? mode, BattleFile? battle, bool editing)
+    {
+        if (mode == null || battle == null || editing || mode.gameState != DeathmatchGameMode.ModeState.Running || Battle.RestartQueued)
+        { fogApplied = null; return; }
+        string key = mode.GetInstanceID() + ":" + battle.Fog;
+        if (fogApplied == key) return;
+        fogApplied = key;
+        int set = 0;
+        foreach (var controller in Object.FindObjectsOfType<EnvironmentController>())
+            if (controller != null && controller.gameObject.scene.handle == mode.gameObject.scene.handle)
+            { controller.SetFogDistance(BattleFog.Distance(battle.Fog)); set++; }
+        if (set == 0) OwnFog(mode, battle.Fog);
+        Trace.Write($"Fog: {battle.Fog} ({BattleFog.Distance(battle.Fog):0} m) on {Battle.Map(mode)}, "
+            + (set > 0 ? $"{set} environment controllers" : "the Battle Editor's own fog volume"));
+    }
+
+    static GameObject? fogHolder;
+    static UnityEngine.Rendering.HighDefinition.Fog? fogOverride;
+
+    /// A global fog volume over the map's own (None leaves the map's own fog as it is), in the battle's scene.
+    static void OwnFog(DeathmatchGameMode mode, string fog)
+    {
+        if (fog == "None") { if (fogHolder != null) fogHolder.SetActive(false); return; }
+        if (fogHolder == null || fogOverride == null || fogHolder.scene.handle != mode.gameObject.scene.handle)
+        {
+            fogHolder = new GameObject("Battle Editor fog");
+            SceneManager.MoveGameObjectToScene(fogHolder, mode.gameObject.scene);
+            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+            fogOverride = profile.Add(Il2CppType.Of<UnityEngine.Rendering.HighDefinition.Fog>(), true).Cast<UnityEngine.Rendering.HighDefinition.Fog>();
+            var volume = fogHolder.AddComponent<Volume>();
+            volume.isGlobal = true; volume.priority = 100000; volume.sharedProfile = profile; // over any fog of the map's or the game's
+            var others = new List<string>();
+            foreach (var v in Object.FindObjectsOfType<Volume>())
+                if (v != null && v != volume && (v.HasInstantiatedProfile() ? v.profile : v.sharedProfile)?.components is { } parts)
+                    for (int i = 0; i < parts.Count; i++)
+                        if (parts[i]?.TryCast<UnityEngine.Rendering.HighDefinition.Fog>() is { } other)
+                            others.Add($"'{v.name}' {v.priority:0} {(other.active && other.enabled.value ? "on" : "off")} {other.meanFreePath.value:0} m");
+            Trace.Write($"fog volumes besides the Battle Editor's: {(others.Count == 0 ? "none" : string.Join(", ", others))}");
+        }
+        fogHolder.SetActive(true);
+        fogOverride.enabled.Override(true);
+        fogOverride.meanFreePath.Override(BattleFog.Distance(fog));
+        // Even fog up to well over the map, not thinning out above the default 50 m.
+        fogOverride.baseHeight.Override(400);
+        fogOverride.maximumHeight.Override(800);
+    }
 
     internal static void Update(DeathmatchGameMode? mode, BattleFile? battle, Camera? camera)
     {

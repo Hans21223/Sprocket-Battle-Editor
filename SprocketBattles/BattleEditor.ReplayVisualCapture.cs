@@ -1,6 +1,7 @@
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Sprocket.Vehicles;
 using Sprocket.Vehicles.AssetManagement;
+using Sprocket.Vehicles.Tracks;
 using Sprocket.Vehicles.Tracks.Belts;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -16,104 +17,87 @@ public sealed partial class BattleEditor
         for (int i = 0; i < count; i++) yield return list[i];
     }
 
-    void CaptureVisuals(Capture c, CapturedActor actor)
+    /// Version 4: the battle's own tank, posed again on playback. Every transform under it is watched by its place (the
+    /// game turns turrets and guns, and moves wheels and suspension arms, by moving transforms; on 0.2.57 neither the
+    /// parts' GUID transforms nor the renderer register carried a turret's turn), and its track belts' segments recorded.
+    void CapturePoses(Capture c, CapturedActor actor, float at)
     {
         var tank = actor.Tank;
-        var gateway = VehicleVisualGateway(tank);
-        var root = gateway?.gameObject ?? tank.gameObject;
-        var seen = new HashSet<IntPtr>();
-        var ignored = new HashSet<IntPtr>();
-        string design = Files.Absolute(c.Recording.Battle.Units.First(u => u.Id == actor.Data.Unit).Blueprint);
-        int used = 0, allowance = ReplayGeometry.ActorAllowance(c.Recording.Battle.Units
-            .Select(u => Files.Absolute(u.Blueprint)).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        int? Geometry(Mesh mesh, bool temporary = false)
+        var root = VehicleVisualGateway(tank)?.gameObject ?? tank.gameObject;
+        // The wheels' spin is worked out on playback from how far the tank rolled.
+        var wheels = new Dictionary<IntPtr, float>();
+        foreach (var (wheel, size) in TankWheels(root)) wheels[wheel.Pointer] = size;
+        actor.Exhaust = TankExhausts(root).Select(e => ((UnityEngine.VFX.VisualEffect, int, int)?)e).FirstOrDefault();
+        foreach (var (t, place) in Places(root.transform))
         {
-            if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > allowance || mesh.subMeshCount > 64) return null;
-            if (c.Meshes.TryGetValue(mesh.Pointer, out int index) && !temporary) return index;
-            var geometry = ReadReplayMesh(mesh);
-            if (geometry.Triangles.Length == 0) return null;
-            string identity = ReplayGeometry.Identity(geometry);
-            if (!c.Geometry.TryGetValue(identity, out index))
-            {
-                int count = geometry.Vertices.Length / 3;
-                c.DesignVertices.TryGetValue(design, out int designVertices);
-                if (designVertices + count > allowance || c.Vertices + count > ReplayData.MaxVertices) return null;
-                int bytes = JsonSerializer.SerializeToUtf8Bytes(geometry).Length;
-                if (c.VisualBytes + bytes > 64 * 1024 * 1024) return null;
-                index = c.Data.Meshes.Count;
-                c.Data.Meshes.Add(geometry); c.Geometry.Add(identity, index);
-                used += count; c.Vertices += count; c.DesignVertices[design] = designVertices + count; c.VisualBytes += bytes;
-            }
-            if (!temporary) c.Meshes[mesh.Pointer] = index;
-            return index;
+            if (t.Pointer == tank.transform.Pointer) continue;
+            t.GetLocalPositionAndRotation(out var p, out var q);
+            wheels.TryGetValue(t.Pointer, out float radius);
+            actor.Joints.Add(new CapturedJoint { Transform = t, Key = place, Position = p, Rotation = q, Radius = radius, Checked = at,
+                Hot = radius > 0 || t.GetComponent<Rigidbody>() != null || t.GetComponent<VehicleObject>() != null });
         }
-        bool Add(Renderer renderer, VehicleRendererGroup? group, Il2CppReferenceArray<VehicleMaterial>? originals)
-        {
-            if (seen.Contains(renderer.Pointer) || renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly) return false;
-            if (c.Parts >= ReplayData.MaxParts || c.Keys + 1 >= ReplayData.MaxKeys) { c.Data.Simplified = true; return false; }
-            Mesh? baked = null;
-            try
-            {
-                Mesh? mesh = null;
-                if (renderer.TryCast<MeshRenderer>() != null) mesh = renderer.GetComponent<MeshFilter>()?.sharedMesh;
-                else if (renderer.TryCast<SkinnedMeshRenderer>() is { } skin)
-                { baked = new Mesh(); skin.BakeMesh(baked, false); mesh = baked; }
-                if (mesh == null || Geometry(mesh, baked != null) is not { } index) return false;
-                var part = new ReplayPart { Mesh = index };
-                var native = renderer.sharedMaterials;
-                for (int sub = 0; sub < c.Data.Meshes[index].Submeshes.Count; sub++)
-                {
-                    // The renderer's mapped material contains the final paint shader/tint. Its asset material is only a fallback.
-                    var material = sub < native.Length ? native[sub] : null;
-                    material ??= originals != null && sub < originals.Length ? originals[sub]?.Material : null;
-                    part.Surfaces.Add(CaptureSurface(c, material, renderer, sub));
-                }
-                part.Colour = c.Data.Surfaces[part.Surfaces[0]].Colour;
-                part.Keys.Add(ReplayKey(renderer.transform, tank.transform, 0, true)); c.Keys++;
-                actor.Data.Parts.Add(part); actor.Parts.Add((renderer.transform, renderer, group, part));
-                c.Parts++; seen.Add(renderer.Pointer);
-                return true;
-            }
-            catch (Exception ex)
-            { Trace.Write($"replay visual '{renderer.name}': {ex.Message}"); return false; }
-            finally { if (baked != null) Destroy(baked); }
-        }
+        // A battle's first moments draw no tracks: a belt that hasn't drawn yet is tried again each sample.
+        actor.PendingBelts.AddRange(TankBeltRenderers(root));
+        if (actor.PendingBelts.Count == 0)
+            Trace.Write("replay belts: none drawn instanced; its tracks' belt renderers: " + string.Join(", ", root.GetComponentsInChildren<TrackAssembly>(true)
+                .Select(t => t?.Controller is not { } controller ? "no controller" : controller.BeltRenderer is not { } drawn ? "none"
+                    : drawn.TryCast<Il2CppSystem.Object>()?.GetIl2CppType()?.Name ?? "?")));
+        CaptureBelts(c, actor);
+        Trace.Write($"replay parts {actor.Data.Unit}: {actor.Joints.Count} transforms watched ({actor.Joints.Count(j => j.Hot)} every sample), "
+            + $"{wheels.Count} wheels, {actor.Belts.Count} belts ({actor.PendingBelts.Count} not drawn yet), "
+            + $"exhaust smoke {(actor.Exhaust is { } e && e.Effect.HasFloat(e.Rate) ? "found" : "not found")}");
+    }
 
-        // The register owns the actual plate models, their native materials and LODs.
-        // Collider geometry and shadow proxies are never substitutes for those visible models.
-        if (gateway?.RendererRegister?.Groups is { } groups)
-            foreach (var group in ReplayEach(groups))
-            {
-                if (group == null) continue;
-                if (group.shadow?.Renderer is { } shadow) ignored.Add(shadow.Pointer);
-                if (group.lods is not { } lods) continue;
-                foreach (var lod in lods) if (lod?.Renderer is { } renderer) ignored.Add(renderer.Pointer);
-                if (!group.visible) continue;
-                bool added = false;
-                // Prefer the detailed model, falling back to a lower LOD within this actor's allowance.
-                foreach (var lod in lods)
-                    if (lod?.Renderer is { } renderer && Add(renderer, group, group.Materials)) { added = true; break; }
-                if (!added) c.Data.Simplified = true;
-            }
-        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
-            if (!ignored.Contains(renderer.Pointer) && !seen.Contains(renderer.Pointer)
-                && renderer.enabled && renderer.gameObject.activeInHierarchy
-                && renderer.shadowCastingMode != ShadowCastingMode.ShadowsOnly
-                && (renderer.TryCast<MeshRenderer>() != null || renderer.TryCast<SkinnedMeshRenderer>() != null)
-                && !Add(renderer, null, null)) c.Data.Simplified = true;
-        // Native track segment models can live outside the vehicle's transform hierarchy.
-        foreach (var part in root.GetComponentsInChildren<VehicleObject>(true))
-            foreach (var component in ReplayEach(part.Components))
-                if (component?.TryCast<TrackBelt>() is { } belt)
-                {
-                    if (CaptureInstancedBelt(c, actor, belt, mesh => Geometry(mesh))) continue;
-                    if (belt.segmentModels is not { } segments) continue;
-                    foreach (var segment in segments)
-                        if (segment?.renderer is { } renderer && !ignored.Contains(renderer.Pointer)
-                            && !seen.Contains(renderer.Pointer) && renderer.enabled
-                            && !Add(renderer, null, null)) c.Data.Simplified = true;
-                }
-        Trace.Write($"replay visual {actor.Data.Unit}: {actor.Data.Parts.Count} parts, {used} new vertices, {allowance} allowance");
+    /// A belt segment's mesh, kept once for every belt using it.
+    static int? BeltGeometry(Capture c, Mesh mesh)
+    {
+        if (mesh == null || mesh.vertexCount < 3 || mesh.vertexCount > 65535 || mesh.subMeshCount > 64) return null;
+        if (c.Meshes.TryGetValue(mesh.Pointer, out int index)) return index;
+        var geometry = ReadReplayMesh(mesh);
+        if (geometry.Triangles.Length == 0) return null;
+        string identity = ReplayGeometry.Identity(geometry);
+        if (!c.Geometry.TryGetValue(identity, out index))
+        {
+            int count = geometry.Vertices.Length / 3;
+            if (c.Vertices + count > ReplayData.MaxVertices) return null;
+            index = c.Data.Meshes.Count;
+            c.Data.Meshes.Add(geometry); c.Geometry.Add(identity, index); c.Vertices += count;
+        }
+        c.Meshes[mesh.Pointer] = index;
+        return index;
+    }
+
+    /// The tank's wheels by the game's tracks, with their radius.
+    static IEnumerable<(Transform Wheel, float Radius)> TankWheels(GameObject root)
+    {
+        foreach (var track in root.GetComponentsInChildren<TrackAssembly>(true))
+            if (track?.trackWheels is { } list)
+                for (int i = 0; i < list.Count; i++)
+                    if (list[i] is { } wheel && wheel.transform != null && wheel.radius > 0.01f) yield return (wheel.transform, wheel.radius);
+    }
+
+    /// The tank's exhaust smoke (under it, or the game's own following its body), with its rate and darkness ids.
+    static IEnumerable<(UnityEngine.VFX.VisualEffect Effect, int Rate, int Richness)> TankExhausts(GameObject root)
+    {
+        var found = root.GetComponentsInChildren<Sprocket.Vehicles.Exhausts.ExhaustEffect>(true).ToList();
+        if (found.Count == 0)
+            found = FindObjectsOfType<Sprocket.Vehicles.Exhausts.ExhaustEffect>()
+                .Where(e => e != null && e.body != null && e.body.transform.IsChildOf(root.transform)).ToList();
+        foreach (var e in found)
+            if (e?.visualEffect is { } vfx)
+                yield return (vfx, Shader.PropertyToID(e.ratePropertyReference ?? "-"), Shader.PropertyToID(e.richnessPropertyReference ?? "-"));
+    }
+
+    /// Every transform under `root` with its place: sibling indexes down from it ("t:0/3/12"), the same for the same design.
+    static IEnumerable<(Transform T, string Place)> Places(Transform root, string place = "t:")
+    {
+        for (int i = 0; i < root.childCount; i++)
+        {
+            var child = root.GetChild(i);
+            if (child == null) continue;
+            yield return (child, place + i);
+            foreach (var below in Places(child, place + i + "/")) yield return below;
+        }
     }
 
     static IVehicleGateway? VehicleVisualGateway(VehicleBehaviour tank)

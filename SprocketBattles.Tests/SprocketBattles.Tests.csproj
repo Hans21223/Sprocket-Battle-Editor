@@ -29,6 +29,9 @@
     <Compile Include="..\SprocketBattles\RandomSpawnPlan.cs" Link="RandomSpawnPlan.cs" />
     <Compile Include="..\SprocketBattles\SpawnSurface.cs" Link="SpawnSurface.cs" />
     <Compile Include="..\SprocketBattles\GauntletRules.cs" Link="GauntletRules.cs" />
+    <Compile Include="..\SprocketBattles\CareerRules.cs" Link="CareerRules.cs" />
+    <Compile Include="..\SprocketBattles\CareerDesign.cs" Link="CareerDesign.cs" />
+    <Compile Include="..\SprocketBattles\CareerWorld.cs" Link="CareerWorld.cs" />
     <Compile Include="..\SprocketBattles\DesignPoolRules.cs" Link="DesignPoolRules.cs" />
     <Compile Include="..\SprocketMaps\MapOwnership.cs" Link="MapOwnership.cs" />
     <Compile Include="..\SprocketMaps\CustomMapLifetime.cs" Link="CustomMapLifetime.cs" />
